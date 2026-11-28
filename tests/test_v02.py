@@ -53,7 +53,9 @@ class TestV02(unittest.TestCase):
         bad = [{"metrics": [{"name": "acc", "value": 0.8, "ci_low": 0.7}]},            # CI bound without the rest
                {"metrics": [{"name": "acc", "value": 0.8, "ci_low": 0.7, "ci_high": 0.9, "ci_level": 95}]},
                {"evidence": [{"role": "log", "path": "x.log", "availability": "somewhere"}]},
-               {"started_at": "yesterday"}]
+               {"started_at": "yesterday"},
+               {"started_at": "2026-01-01T12:00:00Z", "ended_at": "2026-01-01T11:00:00Z"},
+               {"metrics": [{"name": "acc", "value": 0.8, "ci_low": 0.9, "ci_high": 0.7, "ci_level": 0.95}]}]
         for extra in bad:
             self.assertNotEqual(append(self.root, {"kind": "experiment", "title": "t", "summary": "s",
                                                    "status": "completed", **extra}).returncode, 0, extra)
@@ -97,6 +99,51 @@ class TestV02(unittest.TestCase):
         result = cli(self.root, "validate")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("12 records", result.stdout)
+
+    def test_manifest_upgrade_preserves_records(self):
+        root = Path(self.tmp.name) / "old"
+        self.assertEqual(cli(root, "init", "--title", "Legacy", "--format-version", "0.1").returncode, 0)
+        record = {"kind": "experiment", "title": "Old", "summary": "Old", "status": "completed"}
+        self.assertEqual(append(root, record).returncode, 0)
+        before = (root / "records/0001.jsonl").read_bytes()
+        self.assertNotEqual(append(root, {**record, "format_version": "0.2"}).returncode, 0)
+        self.assertEqual(cli(root, "upgrade").returncode, 0)
+        self.assertEqual((root / "records/0001.jsonl").read_bytes(), before)
+        self.assertEqual(append(root, {**record, "started_at": "2026-01-01T00:00:00Z"}).returncode, 0)
+        self.assertEqual(cli(root, "validate").returncode, 0)
+
+    def test_idempotent_retry_and_collision_across_shards(self):
+        import uuid
+        from concurrent.futures import ThreadPoolExecutor
+
+        manifest_path = self.root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["record_files"].append("records/0002.jsonl")
+        (self.root / "records/0002.jsonl").touch()
+        manifest_path.write_text(json.dumps(manifest))
+        record = {"kind": "experiment", "title": "Stable", "summary": "Same", "status": "completed",
+                  "id": str(uuid.uuid5(uuid.UUID(manifest["project_id"]), "stable"))}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda shard: cli(self.root, "append", "-", "--if-absent",
+                                                      "--shard", shard, input=json.dumps(record)),
+                                    manifest["record_files"]))
+        self.assertTrue(all(r.returncode == 0 for r in results), [r.stderr for r in results])
+        self.assertEqual(len(cli(self.root, "search").stdout.splitlines()), 1)
+        changed = {**record, "summary": "Different"}
+        self.assertNotEqual(cli(self.root, "append", "-", "--if-absent", input=json.dumps(changed)).returncode, 0)
+        self.assertEqual(cli(self.root, "validate").returncode, 0)
+
+    def test_where_distinguishes_missing_null_bool_and_number(self):
+        absent = self.exp(title="Absent")
+        null = self.exp(title="Null", parameters={"seed": None})
+        boolean = self.exp(title="Bool", parameters={"seed": True})
+        number = self.exp(title="Number", parameters={"seed": 1})
+        for query, expected in [("parameters.seed=null", null), ("parameters.seed=true", boolean),
+                                ("parameters.seed=1", number)]:
+            result = cli(self.root, "search", "--where", query)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([json.loads(line)["id"] for line in result.stdout.splitlines()], [expected])
+        self.assertNotEqual(cli(self.root, "search", "--since", "2026-01-01").returncode, 0)
 
     def test_schema_dir(self):
         env = {**os.environ, "OER_SCHEMA_DIR": str(Path(self.tmp.name) / "missing")}

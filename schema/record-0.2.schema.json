@@ -212,7 +212,7 @@
               "restricted",
               "ephemeral"
             ],
-            "description": "Where/how the referenced artifact can be obtained by a later reader."
+            "description": "Primary availability hint, not an access guarantee. Prefer ephemeral, restricted, local, versioned, then external when more than one description applies."
           }
         },
         "oneOf": [

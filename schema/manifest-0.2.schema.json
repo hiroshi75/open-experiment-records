@@ -11,10 +11,7 @@
   ],
   "properties": {
     "format_version": {
-      "enum": [
-        "0.1",
-        "0.2"
-      ]
+      "const": "0.2"
     },
     "project_id": {
       "type": "string",

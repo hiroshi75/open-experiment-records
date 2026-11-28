@@ -1,4 +1,4 @@
-"""Small local reference CLI for Open Experiment Records v0.1."""
+"""Small local reference CLI for Open Experiment Records v0.1 and v0.2."""
 import argparse
 import contextlib
 import datetime as dt
@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import uuid
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -72,19 +73,59 @@ def load_manifest(root):
 
 
 @contextlib.contextmanager
-def locked(path):
-    """Advisory exclusive lock for appends (POSIX); several processes may append to one shard safely."""
-    try:
-        import fcntl
-    except ImportError:  # pragma: no cover - non-POSIX
-        yield
-        return
-    with open(path.with_name(path.name + ".lock"), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
+def locked(root):
+    """One project-wide advisory lock for cooperating CLI writers; never silently disable locking."""
+    lock_path = root / ".oer.lock"
+    if not lock_path.resolve().is_relative_to(root.resolve()):
+        raise ValueError("Lock file escapes record root")
+    with lock_path.open("a+b") as lock:
+        if os.name == "posix":
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+        elif os.name == "nt":  # Windows byte-range lock
+            import msvcrt
+            lock.seek(0, 2)
+            if lock.tell() == 0:
+                lock.write(b"\0")
+                lock.flush()
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            raise ValueError("Unsupported OS for safe concurrent writes")
+
+
+def check_version(record, manifest, label):
+    version = record.get("format_version")
+    if version not in VERSIONS:
+        raise ValueError(f"{label}: unsupported record version {version!r}")
+    if VERSIONS.index(version) > VERSIONS.index(manifest["format_version"]):
+        raise ValueError(f"{label}: record version exceeds manifest version; upgrade explicitly")
+
+
+def check_record(record, manifest, label):
+    check_version(record, manifest, label)
+    check(record_validator(record), record, label)
+    if record["project_id"] != manifest["project_id"]:
+        raise ValueError(f"{label}: project_id differs from manifest")
+    if record["format_version"] == "0.2":
+        if "started_at" in record and "ended_at" in record:
+            if parse_time(record["started_at"]) > parse_time(record["ended_at"]):
+                raise ValueError(f"{label}: started_at must not be after ended_at")
+        for metric in record.get("metrics", []):
+            if "ci_low" in metric and metric["ci_low"] > metric["ci_high"]:
+                raise ValueError(f"{label}: ci_low must not exceed ci_high")
+        for link in record.get("links", []):
+            if link["target"] == record["id"]:
+                raise ValueError(f"{label}: relation must not target its own record")
 
 
 def iter_records(root, manifest, *, validate=False):
@@ -100,8 +141,9 @@ def iter_records(root, manifest, *, validate=False):
                     raise ValueError(f"{label}: {exc}") from exc
                 if not isinstance(record, dict):
                     raise ValueError(f"{label}: expected a JSON object")
+                check_version(record, manifest, label)
                 if validate:
-                    check(record_validator(record), record, label)
+                    check_record(record, manifest, label)
                 if record.get("project_id") != manifest["project_id"]:
                     raise ValueError(f"{label}: project_id differs from manifest")
                 yield record
@@ -142,41 +184,89 @@ def validate(args):
 
 
 def append(args):
-    manifest = load_manifest(args.root)
     value = parse(sys.stdin.read()) if args.file == "-" else read_json(Path(args.file))
     if not isinstance(value, dict):
         raise ValueError("Append expects a JSON object")
-    value.setdefault("format_version", manifest.get("format_version", "0.1"))
-    value.setdefault("id", str(uuid.uuid4()))
-    value.setdefault("project_id", manifest["project_id"])
-    value.setdefault("created_at", dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
-    check(record_validator(value), value, "record")
-    if value["project_id"] != manifest["project_id"]:
-        raise ValueError("Record project_id differs from manifest")
-    name = args.shard or manifest["record_files"][0]
-    if name not in manifest["record_files"]:
-        raise ValueError("Shard must be listed in manifest.record_files")
-    path = shard_path(args.root, name)
-    # Advisory lock around the duplicate check and the write. No implicit network or git writes.
-    with locked(path):
+    if args.if_absent and "id" not in value:
+        raise ValueError("--if-absent requires an explicit stable record id")
+    supplied_time = "created_at" in value
+    supplied_version = "format_version" in value
+    with locked(args.root):
+        manifest = load_manifest(args.root)
+        value.setdefault("format_version", manifest["format_version"])
+        value.setdefault("id", str(uuid.uuid4()))
+        value.setdefault("project_id", manifest["project_id"])
+        value.setdefault("created_at", dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+        name = args.shard or manifest["record_files"][0]
+        if name not in manifest["record_files"]:
+            raise ValueError("Shard must be listed in manifest.record_files")
+        path = shard_path(args.root, name)
         for record in iter_records(args.root, manifest):
             if record.get("id") == value["id"]:
-                raise ValueError(f"Duplicate record ID: {value['id']}")
+                if not args.if_absent:
+                    raise ValueError(f"Duplicate record ID: {value['id']}")
+                if not supplied_time:
+                    value["created_at"] = record["created_at"]
+                if not supplied_version:
+                    value["format_version"] = record["format_version"]
+                check_record(value, manifest, "record")
+                canonical = lambda obj: json.dumps(obj, sort_keys=True, ensure_ascii=False, allow_nan=False)
+                if canonical(record) != canonical(value):
+                    raise ValueError(f"Conflicting content for record ID: {value['id']}")
+                print(value["id"])
+                return
+        check_record(value, manifest, "record")
+        encoded = (dump(value) + "\n").encode("utf-8")
         with path.open("r+b") as handle:
             handle.seek(0, 2)
             if handle.tell():
                 handle.seek(-1, 2)
                 if handle.read(1) != b"\n":
                     handle.write(b"\n")
-            handle.write((dump(value) + "\n").encode("utf-8"))
+            handle.write(encoded)
     print(value["id"])
+
+
+def upgrade(args):
+    """Explicitly upgrade the manifest; preserve every existing record and its ID."""
+    with locked(args.root):
+        manifest = load_manifest(args.root)
+        ids = set()
+        for record in iter_records(args.root, manifest, validate=True):
+            if record["id"] in ids:
+                raise ValueError(f"Duplicate record ID: {record['id']}")
+            ids.add(record["id"])
+        if manifest["format_version"] == "0.2":
+            print("Manifest already at 0.2")
+            return
+        manifest["format_version"] = "0.2"
+        check(validator("manifest", "0.2"), manifest, "manifest")
+        target = args.root / "manifest.json"
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=args.root,
+                                             prefix=".manifest-", delete=False) as handle:
+                temporary = Path(handle.name)
+                json.dump(manifest, handle, ensure_ascii=False, indent=2, allow_nan=False)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temporary, target.stat().st_mode & 0o777)
+            os.replace(temporary, target)
+        finally:
+            if temporary is not None and temporary.exists():
+                temporary.unlink()
+    print("Manifest upgraded to 0.2; existing records preserved")
+
+
+MISSING = object()
 
 
 def get_path(record, dotted):
     value = record
     for part in dotted.split("."):
         if not isinstance(value, dict) or part not in value:
-            return None
+            return MISSING
         value = value[part]
     return value
 
@@ -187,6 +277,8 @@ def parse_where(items):
         if "=" not in item:
             raise ValueError(f"--where expects key.path=value, got {item!r}")
         key, raw = item.split("=", 1)
+        if not all(key.split(".")):
+            raise ValueError(f"Invalid field path: {key!r}")
         try:
             expected = parse(raw)
         except ValueError:
@@ -195,20 +287,37 @@ def parse_where(items):
     return out
 
 
+def equal_value(actual, expected):
+    # JSON booleans are not numbers; numeric 1 and 1.0 compare equal.
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return type(actual) is type(expected) and actual == expected
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(equal_value(a, b) for a, b in zip(actual, expected))
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(equal_value(actual[k], expected[k]) for k in actual)
+    return actual == expected
+
+
 def matches_where(record, conditions):
     for key, expected in conditions:
         actual = get_path(record, key)
-        if isinstance(actual, list):
-            if expected not in actual and str(expected) not in [str(a) for a in actual]:
+        if actual is MISSING:
+            return False
+        if isinstance(actual, list) and not isinstance(expected, list):
+            if not any(equal_value(item, expected) for item in actual):
                 return False
-        elif actual != expected and str(actual) != str(expected):
+        elif not equal_value(actual, expected):
             return False
     return True
 
 
 def parse_time(text):
-    value = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
-    return value if value.tzinfo else value.replace(tzinfo=dt.timezone.utc)
+    if not isinstance(text, str) or not FormatChecker().conforms(text, "date-time"):
+        raise ValueError(f"Expected an RFC 3339 date-time with timezone: {text!r}")
+    value = dt.datetime.fromisoformat(text.upper().replace("Z", "+00:00"))
+    if value.tzinfo is None:
+        raise ValueError("Date-time must contain a timezone")
+    return value
 
 
 def search(args):
@@ -216,11 +325,12 @@ def search(args):
     terms = [part.casefold() for term in args.query for part in term.split()]
     conditions = parse_where(args.where)
     since = parse_time(args.since) if args.since else None
-    records = list(iter_records(args.root, manifest))
-    superseded = {link["target"] for record in records for link in record.get("links", [])
+    # Ordinary queries stream once; --current streams twice and retains only superseded IDs.
+    superseded = {link["target"] for record in iter_records(args.root, manifest)
+                  for link in record.get("links", [])
                   if link.get("relation") == "supersedes"} if args.current else set()
     count = 0
-    for record in records:
+    for record in iter_records(args.root, manifest):
         if record["id"] in superseded:
             continue
         if conditions and not matches_where(record, conditions):
@@ -259,13 +369,16 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     command = sub.add_parser("init", help="Initialize a new local record directory")
     command.add_argument("--title", required=True)
-    command.add_argument("--format-version", choices=VERSIONS, default="0.1",
-                         help="Format version for the manifest and new records (0.2 is a draft)")
+    command.add_argument("--format-version", choices=VERSIONS, default="0.2",
+                         help="Format version for the manifest and new records (default: 0.2 draft)")
     command.set_defaults(func=init)
     command = sub.add_parser("append", help="Append a record from JSON file or stdin (-)")
     command.add_argument("file")
     command.add_argument("--shard", help="Existing shard listed in the manifest")
+    command.add_argument("--if-absent", action="store_true", help="Idempotent retry using an explicit stable ID; reject conflicting content")
     command.set_defaults(func=append)
+    command = sub.add_parser("upgrade", help="Explicitly upgrade the manifest to 0.2 without rewriting records")
+    command.set_defaults(func=upgrade)
     command = sub.add_parser("validate", help="Check structural validity and local IDs")
     command.set_defaults(func=validate)
     command = sub.add_parser("search", help="Local case-insensitive AND substring search; JSONL output")

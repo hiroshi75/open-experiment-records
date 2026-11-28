@@ -175,16 +175,41 @@ def init(args):
         json.dump(manifest, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
     print(path)
+    if args.git_files:
+        for name, text in GIT_FILES.items():
+            target = root / name
+            if not target.exists():
+                target.write_text(text, encoding="utf-8")
+                print(target)
+
+
+# Written by init (never overwritten). Shards are append-only JSONL, so a union merge keeps the records appended
+# on both sides of a branch; run validate after merging (an identical record appended on both sides is reported).
+GIT_FILES = {
+    ".gitignore": "# Open Experiment Records: advisory lock file used by the CLI (not a record)\n.oer.lock\n",
+    ".gitattributes": "# Open Experiment Records: shards are append-only; keep lines appended on both sides of a merge.\n"
+                      "# Run `validate` after merging.\nrecords/**/*.jsonl merge=union\n",
+}
 
 
 def validate(args):
     manifest = load_manifest(args.root)
     ids = set()
+    seen = {}
     for record in iter_records(args.root, manifest, validate=True):
-        if record["id"] in ids:
-            raise ValueError(f"Duplicate record ID: {record['id']}")
+        if record["id"] in seen:
+            raise ValueError(duplicate_message(record, seen[record["id"]]))
+        seen[record["id"]] = record
         ids.add(record["id"])
     print(f"Valid: {len(ids)} records in {len(manifest['record_files'])} shard(s)")
+
+
+def duplicate_message(record, first):
+    canonical = lambda obj: json.dumps(obj, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    if canonical(record) == canonical(first):
+        return (f"Duplicate record ID: {record['id']} (identical content, e.g. the same record appended on two "
+                "merged branches; keep one copy)")
+    return f"Duplicate record ID: {record['id']} (conflicting content)"
 
 
 def append_record(root, record, *, shard=None, if_absent=False):
@@ -307,12 +332,23 @@ MISSING = object()
 
 
 def get_path(record, dotted):
-    value = record
-    for part in dotted.split("."):
-        if not isinstance(value, dict) or part not in value:
-            return MISSING
-        value = value[part]
-    return value
+    """Resolve a dotted path. A key that itself contains dots (e.g. an extension namespace such as
+    "org.example.ml") matches when no shorter split resolves: extensions.org.example.ml.seed works."""
+    return _resolve(record, dotted.split("."))
+
+
+def _resolve(value, parts):
+    if not parts:
+        return value
+    if not isinstance(value, dict):
+        return MISSING
+    for end in range(1, len(parts) + 1):
+        key = ".".join(parts[:end])
+        if key in value:
+            found = _resolve(value[key], parts[end:])
+            if found is not MISSING:
+                return found
+    return MISSING
 
 
 def parse_where(items):
@@ -457,10 +493,12 @@ def main(argv=None):
     command.add_argument("--title", required=True)
     command.add_argument("--format-version", choices=VERSIONS, default="0.2",
                          help="Format version for the manifest and new records (default: 0.2 draft)")
+    command.add_argument("--no-git-files", dest="git_files", action="store_false",
+                         help="Do not write .gitignore (lock file) and .gitattributes (union merge of shards)")
     command.set_defaults(func=init)
     command = sub.add_parser("append", help="Append a record from JSON file or stdin (-)")
     command.add_argument("file")
-    command.add_argument("--shard", help="Existing shard listed in the manifest")
+    command.add_argument("--shard", help="Existing shard listed in the manifest (default: the first entry of record_files)")
     command.add_argument("--if-absent", action="store_true", help="Idempotent retry using an explicit stable ID; reject conflicting content")
     command.set_defaults(func=append)
     command = sub.add_parser("upgrade", help="Explicitly upgrade the manifest to 0.2 without rewriting records")

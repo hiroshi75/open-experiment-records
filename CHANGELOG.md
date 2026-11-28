@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (reference tools; no format change)
+
+- `--where` (and the internal path lookup) resolves keys that contain dots, so namespaced extensions such as
+  `extensions.org.example.ml.seed` can be filtered. Before, such paths silently matched nothing.
+- `init` writes `.gitignore` (`.oer.lock`) and `.gitattributes` (`merge=union` for shards) in the record root;
+  `--no-git-files` opts out. Appends on two branches now merge without conflict.
+- `validate` explains duplicate IDs as identical (e.g. after a merge; keep one copy) or conflicting.
+- The SessionStart hook prints the shell-usable launcher path; docs show a project wrapper for shells and worktrees.
+- Proposal 0003 (discussion): source-stated verdicts for retrospective records, and commit-only evidence.
+
 ## v0.2.1 reference tools and plugin
 
 The record format remains v0.2 (v0.1 is still supported).

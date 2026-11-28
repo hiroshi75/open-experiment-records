@@ -24,8 +24,27 @@ From a shell: `claude plugin marketplace add hiroshi75/open-experiment-records` 
 | `/open-experiment-records:record [what]` | Append experiment / run / failure records |
 | `/open-experiment-records:finding <claim>` | Record a cross-experiment finding with `supported_by` links |
 | `/open-experiment-records:validate` | Validate against the schemas |
-| SessionStart hook | Read-only. If the project has `experiment-records/manifest.json`, adds aggregate counts (no titles or free text) to the session context. A bounded scan of up to 64 shards, 2 MiB and approximately 2 s may be partial. Silent otherwise. Standard library only; 10 s hook timeout |
+| SessionStart hook | Read-only. If the project has `experiment-records/manifest.json`, adds aggregate counts (no titles or free text) and the shell-usable launcher path to the session context. A bounded scan of up to 64 shards, 2 MiB and approximately 2 s may be partial. Silent otherwise. Standard library only; 10 s hook timeout |
 | `scripts/oer` | Launcher for `tools/records.py`: finds the nearest `experiment-records/`, then uses a Python that already has `jsonschema`, else `uv run --with`, else a private venv in `${OER_HOME:-~/.cache/open-experiment-records}` |
+
+## Calling the CLI from a shell or a worktree
+
+`${CLAUDE_PLUGIN_ROOT}` is set only while a plugin skill or hook runs. An agent's ordinary Bash calls, project scripts
+and worktrees do not see it, and the installed copy lives under a versioned cache path. The SessionStart hook therefore
+also prints the absolute launcher path (`CLI for shell use: ".../scripts/oer"`). The path names the plugin's installed
+files and carries no record content. For a fixed path inside your project, a small wrapper works:
+
+```sh
+#!/usr/bin/env bash
+# scripts/oer in your project: run the newest installed plugin CLI on this checkout's records
+set -euo pipefail
+base="$HOME/.claude/plugins/cache/open-experiment-records/open-experiment-records"
+oer="${CLAUDE_PLUGIN_ROOT:-$base/$(ls -1 "$base" | sort -V | tail -1)}/scripts/oer"
+exec "$oer" --root "$(cd "$(dirname "$0")/.." && pwd)/experiment-records" "$@"
+```
+
+Pass `--root` explicitly as above when the wrapper may run from a nested directory or a worktree that sits inside the
+main checkout. Otherwise the nearest `experiment-records/` found upward may belong to a different checkout.
 
 ## Privacy
 

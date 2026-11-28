@@ -115,6 +115,9 @@ def main():
     else:
         print("Summary unavailable; use explicit search or validation.")
     print("Search prior attempts before planning new experiments with /open-experiment-records:search; record meaningful results with /open-experiment-records:record.")
+    # ${CLAUDE_PLUGIN_ROOT} is set only inside plugin skills; give the shell-usable launcher path for Bash calls.
+    launcher = Path(__file__).resolve().parent / "oer"
+    print(f'CLI for shell use: "{launcher}" search|show|append|validate (finds the nearest experiment-records/).')
     return 0
 
 

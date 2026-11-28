@@ -45,6 +45,22 @@ current = oer.load_records(root, current=True, validate=True)
 generated fields and returns the ID; with `if_absent=True` an identical retry is a no-op and conflicting content is an
 error. The input dictionary is not modified. These two functions are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package).
 
+## Branches, worktrees and the default shard
+
+- `append` writes to the first entry of `record_files` unless `--shard` is given. Keep the shard for new records first,
+  and list imported or archived shards after it.
+- Shards are append-only, so two branches that both append to the same shard always conflict at the end of the file in
+  Git. `init` writes `experiment-records/.gitattributes` with `records/**/*.jsonl merge=union`, which keeps the lines
+  from both sides. For an existing project, add that line yourself. `init` also writes `.gitignore` for the `.oer.lock`
+  file. Use `--no-git-files` to skip both.
+- Run `validate` after every merge. A union merge can produce a duplicate ID when the same record, for example an
+  idempotent import, was appended on both branches. `validate` says whether the copies are identical, in which case
+  keep one, or conflicting.
+- The advisory lock covers one checkout. Writers in different worktrees do not coordinate through it; they rely on
+  unique IDs and the merge rule above.
+- `--where` paths are split on dots. A key that itself contains dots, such as the extension namespace
+  `org.example.ml`, still resolves: `--where extensions.org.example.ml.seed=42`.
+
 ## For agent developers
 
 Distribute the portable skill or equivalent instructions. Record important attempts consistently, including unsuccessful ones. Integrate with the existing execution loop rather than relying on a human to fill a form. Avoid high-volume low-value logs.

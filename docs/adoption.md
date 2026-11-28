@@ -50,7 +50,7 @@ hits = oer.search_records(root, "temperature", fields=["title", "summary"], limi
 
 `append_record` validates against the record's own version, takes the project-wide lock shared with the CLI, fills
 generated fields and returns the ID; with `if_absent=True` an identical retry is a no-op and conflicting content is an
-error. The input dictionary is not modified. `append_record`, `load_records` and `search_records` are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package).
+error. The input dictionary is not modified. `append_record`, `load_records` and `search_records` are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package). `search_records()` returns unchanged records as a list, defaults to 20 matches just like the CLI, and accepts `limit=0` for unlimited results. It validates filter arguments, not the scientific claims. Use an explicit limit for agent context.
 
 ## For agent developers
 

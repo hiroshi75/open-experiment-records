@@ -441,16 +441,41 @@ def _search(root, manifest, query=(), *, kind=None, status=None, outcome=None, t
 
 
 def search_records(root, query=(), *, kind=None, status=None, outcome=None, tag=None, where=None, since=None,
-                   current=False, assessed=False, fields=None, limit=0):
+                   current=False, assessed=False, fields=None, limit=20):
     """Return matching records as a list (supported Python entry point; same semantics as the CLI search).
 
     query: terms (case-insensitive AND substring). fields: optional dotted paths (e.g. ["title", "summary"]) that
     restrict where terms must occur; default is the whole record. where: ["key.path=value", ...].
-    since: RFC 3339 string. limit=0 means unlimited. Records are returned unchanged.
+    since: RFC 3339 string. Default limit=20, matching the CLI; limit=0 means unlimited.
+    Records are returned unchanged. Use a stable snapshot for a consistent read.
     """
     root = Path(root)
-    if isinstance(query, str):
-        query = [query]
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+        raise ValueError("limit must be a nonnegative integer")
+    for name, value, choices in (
+        ("kind", kind, ("experiment", "run", "finding")),
+        ("status", status, ("planned", "completed", "failed", "aborted")),
+        ("outcome", outcome, ("positive", "negative", "mixed", "inconclusive")),
+    ):
+        if value is not None and value not in choices:
+            raise ValueError(f"Invalid {name}: {value!r}")
+    def strings(value, name):
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            value = (value,)
+        try:
+            result = tuple(value)
+        except TypeError as exc:
+            raise ValueError(f"{name} must contain strings") from exc
+        if any(not isinstance(item, str) for item in result):
+            raise ValueError(f"{name} must contain strings")
+        return result
+    query = strings(query, "query")
+    fields = strings(fields, "fields")
+    where = strings(where, "where")
+    if tag is not None and not isinstance(tag, str):
+        raise ValueError("tag must be a string")
     out = []
     for record, _ in _search(root, load_manifest(root), query, kind=kind, status=status, outcome=outcome, tag=tag,
                              where=where, since=since, current=current, assessed=assessed, fields=fields):

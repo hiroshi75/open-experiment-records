@@ -178,6 +178,17 @@ given."
 
 Tests: `tests/test_search_api.py`, with synthetic fixtures only.
 
+## Maintainer disposition (review of proposal, not normative)
+
+- A1 paused: defer pending evidence across more projects. The execution log is not a workflow scheduler; first define whether resumed attempts are separate executions and how active state is determined.
+- A2 revises: promising for separating a correction from a change in judgment; defer schema change until replacement scope, competing revisions, and cycles are defined.
+- A3 import key: trial as an optional documented extension, never required; avoid exposing sensitive source keys.
+- A4 evidence fragment and A5 metric labels: promising optional candidates for v0.3; collect independent examples and define interoperability semantics before changing the core schema.
+- A6 capture/time precision: useful for historical imports. Prefer per-timestamp precision or omission of unknown timestamps over invented times; design in a separate proposal.
+- A7 directory evidence: documentation clarification is appropriate. Commit-level evidence is discussed in proposal 0003.
+
+The current merge concerns the reference tools only. No new v0.3 fields or enum values are accepted into the format.
+
 ## C. Observations that need no change
 
 - Deterministic derivation from an existing registry worked well. Each new entity version became a record that

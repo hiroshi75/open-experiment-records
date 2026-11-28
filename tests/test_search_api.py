@@ -59,6 +59,18 @@ class TestSearchApi(unittest.TestCase):
         self.assertEqual(self.ids(records.search_records(self.root, where=["parameters.question=values at room temperature"])),
                          [self.b])
 
+    def test_api_default_limit_and_invalid_arguments(self):
+        for i in range(20):
+            records.append_record(self.root, {"kind": "experiment", "title": f"fixture {i}",
+                                              "summary": "synthetic", "status": "completed"})
+        self.assertEqual(len(records.search_records(self.root)), 20)
+        self.assertEqual(len(records.search_records(self.root, limit=0)), 23)
+        self.assertEqual(self.ids(records.search_records(self.root, "temperature", fields="title")), [self.a])
+        for kwargs in ({"limit": -1}, {"limit": True}, {"kind": "unknown"}, {"query": [1]},
+                       {"fields": [None]}, {"where": [None]}):
+            with self.assertRaises(ValueError):
+                records.search_records(self.root, **kwargs)
+
     def test_invalid_field_path(self):
         with self.assertRaises(ValueError):
             records.search_records(self.root, "x", fields=["title..x"])

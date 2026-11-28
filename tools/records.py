@@ -385,9 +385,8 @@ def _edit_parts(path):
         tokens = path[1:].split("/")
         if any(re.search(r"~(?![01])", token) for token in tokens):
             raise ValueError(f"Invalid JSON Pointer escape: {path!r}")
-        parts = [token.replace("~1", "/").replace("~0", "~") for token in tokens]
-    else:
-        parts = path.split(".")
+        return [token.replace("~1", "/").replace("~0", "~") for token in tokens]
+    parts = path.split(".")
     if not all(parts):
         raise ValueError(f"Invalid field path: {path!r}")
     return parts

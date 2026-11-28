@@ -53,6 +53,16 @@ class TestCorrections(unittest.TestCase):
         with self.assertRaises(ValueError):
             records.amend_record(self.root, old, set_fields={"/extensions/~2": 1})
 
+    def test_amend_json_pointer_escapes_and_empty_key(self):
+        path = "/extensions/org.example/~1~0/"
+        new = records.amend_record(self.root, self.exp, set_fields={path: 1})
+        record = next(r for r in records.load_records(self.root) if r["id"] == new)
+        self.assertEqual(record["extensions"], {"org.example": {"/~": {"": 1}}})
+        result = cli(self.root, "amend", new, "--unset", path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = next(r for r in records.load_records(self.root) if r["id"] == result.stdout.strip())
+        self.assertEqual(record["extensions"], {"org.example": {"/~": {}}})
+
     def tearDown(self):
         self.tmp.cleanup()
 

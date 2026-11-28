@@ -79,3 +79,7 @@ Share real examples or implementation feedback via issues or pull requests. We w
 - Evidence references that a later user can resolve.
 
 Counts alone are not success metrics. Avoid incentivizing agents to generate useless records just to inflate adoption.
+
+## Historical imports (v0.3)
+
+Record reconstructed observations with provenance.capture=retrospective, date-only activity times when only the date is known, and provenance.import.key (optional namespace if asserting UUIDv5 derivation). A source-reported verdict needs outcome_basis=reported and direct evidence; do not infer a verdict from an ambiguous failure. For repeated imports choose stable keys and append --if-absent. Use an explicit migration to v0.3; do not rewrite existing record IDs.

@@ -9,6 +9,6 @@ Record a finding: $ARGUMENTS
    including contradicting ones.
 2. Write a `kind: finding` record: concise `summary` stating the claim, its scope (conditions, data, models), the size
    of the effect with uncertainty, and contradicting observations; `links` with `relation: supported_by` to each
-   supporting record (and `contradicts` where appropriate); `evidence` paths to reports/tables. A finding has no `status`. In 0.2, it may carry `outcome` if it also has an `assesses` link to a completed experiment/run whose criterion is being judged. Keep evidence and judgment separate; do not add an outcome to an execution failure. Respect the manifest version.
+   supporting record (and `contradicts` where appropriate); `evidence` paths to reports/tables. A finding has no `status`. In 0.2 and later, it may carry `outcome` if it also has an `assesses` link to a completed experiment/run whose criterion is being judged. Keep evidence and judgment separate; do not add an outcome to an execution failure. In 0.3 a source-reported finding may carry outcome_basis=reported with direct evidence; do not imply independent evaluation. Use revises for new evidence changing a prior judgment. Respect the manifest version.
 3. Append it with `"${CLAUDE_PLUGIN_ROOT}/scripts/oer" append -`, validate, and report the ID.
 A finding is a claim, not proof — do not overstate it.

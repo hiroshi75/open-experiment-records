@@ -1,0 +1,9 @@
+{
+  "format_version": "0.3",
+  "project_id": "d9a5745f-f0bf-47eb-9ca8-2136dfb3041d",
+  "title": "Synthetic v0.3 historical import",
+  "record_files": [
+    "records/0001.jsonl"
+  ],
+  "indexing": "none"
+}

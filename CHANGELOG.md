@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3 draft
+
+- Add pause/resume and evidence-driven revision, metric labels, evidence fragments, source capture/import provenance, independently precise or date-only activity times, and source-reported outcomes.
+- Search scalar values by default; optional legacy key search, exact JSON Pointer, and outcome-basis filtering. Keep conflicting active judgments distinct.
+- Version-aware manifest upgrade to 0.3 without rewriting existing records.
+
 ## Unreleased
 
 The record format remains v0.2. See [proposal 0002](docs/proposals/0002-adoption-feedback.md) for v0.3 candidates

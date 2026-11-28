@@ -27,4 +27,10 @@ Use the user's existing experiment-records directory if present. Otherwise ask o
 
 Never publish, push, enable public indexing, grant a data license or send records to a third party merely because this skill is installed. Review secrets, confidential data and artifact permissions. Keep raw data and long logs in appropriate existing storage. If recording a failure would disclose restricted data, omit sensitive details or keep the record private.
 
+## With the Claude Code plugin
+
+When this skill is loaded from the Claude Code plugin, the reference CLI is available as
+`"${CLAUDE_PLUGIN_ROOT}/scripts/oer"` (it finds the nearest experiment-records/ and its own Python dependencies), and
+the commands `/open-experiment-records:search`, `:record`, `:finding`, `:validate` and `:init` wrap the steps above.
+
 The format is research memory, not a substitute for scientific judgment or permission checks.

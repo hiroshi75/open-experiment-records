@@ -62,6 +62,16 @@ Each JSONL line is a self-contained record. Start with a single **experiment** r
 
 See [the specification](SPECIFICATION.md), [JSON Schemas](schema/), and [the synthetic example](examples/decision-model/).
 
+### Use it with Claude Code (plugin)
+
+```text
+/plugin marketplace add hiroshi75/open-experiment-records
+/plugin install open-experiment-records@open-experiment-records
+```
+
+The plugin adds the portable skill, commands (`/open-experiment-records:search`, `:record`, `:finding`, `:validate`,
+`:init`) and a read-only, bounded SessionStart hook that reminds Claude to search prior attempts. The hook sends only aggregate counts (no titles or free text) to session context and may report a partial scan. The launcher may fetch Python dependencies; it does not publish records. Explicit searches can put record content into the model context. See [docs/claude-code-plugin.md](docs/claude-code-plugin.md).
+
 ### Use it with an AI agent
 
 Give your agent the [portable skill](skills/open-experiment-records/SKILL.md), or copy the skill directory into the location supported by your agent. The skill instructs the agent to look up previous attempts before expensive work, record meaningful successes and failures, and connect conclusions to evidence. It never authorizes an external upload.

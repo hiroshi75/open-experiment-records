@@ -413,4 +413,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # JSON/JSONL exchanged with other processes is always UTF-8, including on Windows.
+    sys.stdin.reconfigure(encoding="utf-8", errors="strict")
+    sys.stdout.reconfigure(encoding="utf-8", errors="strict")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(main())

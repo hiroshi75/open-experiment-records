@@ -33,15 +33,15 @@ class TestRecords(unittest.TestCase):
             root = Path(tmp) / "experiment-records"
             result = cli(root, "init", "--title", "Local test")
             self.assertEqual(result.returncode, 0, result.stderr)
-            record = {"kind": "experiment", "title": "Test α", "summary": "No gain",
+            record = {"kind": "experiment", "title": "Test α・実験", "summary": "No gain",
                       "status": "completed", "outcome": "negative"}
-            result = cli(root, "append", "-", input=json.dumps(record))
+            result = cli(root, "append", "-", input=json.dumps(record, ensure_ascii=False))
             self.assertEqual(result.returncode, 0, result.stderr)
             record_id = result.stdout.strip()
             result = cli(root, "show", record_id)
             self.assertEqual(result.returncode, 0, result.stderr)
             saved = json.loads(result.stdout)
-            self.assertEqual(saved["title"], "Test α")
+            self.assertEqual(saved["title"], "Test α・実験")
             self.assertEqual(cli(root, "validate").returncode, 0)
             self.assertNotEqual(cli(root, "append", "-", input=json.dumps(saved)).returncode, 0)
             record["status"] = "failed"  # Failed execution is not a negative outcome.

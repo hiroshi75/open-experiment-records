@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+The record format remains v0.2. See [proposal 0002](docs/proposals/0002-adoption-feedback.md) for v0.3 candidates
+from a second adoption. These are not part of the format yet.
+
+- Supported Python entry point `search_records()`, with the same semantics as the CLI search; the CLI now uses it.
+- Field-scoped term search: `search --in KEY.PATH` (repeatable).
+- Plugin docs: how to enable the plugin in each project.
+
 ## v0.2.1 reference tools and plugin
 
 The record format remains v0.2 (v0.1 is still supported).

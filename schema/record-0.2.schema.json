@@ -1,0 +1,487 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Open Experiment Records v0.2 draft record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format_version",
+    "id",
+    "project_id",
+    "kind",
+    "created_at",
+    "title",
+    "summary"
+  ],
+  "properties": {
+    "format_version": {
+      "const": "0.2"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "project_id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "kind": {
+      "enum": [
+        "experiment",
+        "run",
+        "finding"
+      ]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "question": {
+      "type": "string",
+      "minLength": 1
+    },
+    "hypothesis": {
+      "type": "string",
+      "minLength": 1
+    },
+    "method": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "enum": [
+        "planned",
+        "completed",
+        "failed",
+        "aborted"
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "positive",
+        "negative",
+        "mixed",
+        "inconclusive"
+      ]
+    },
+    "failure_type": {
+      "enum": [
+        "implementation",
+        "numerical",
+        "resource",
+        "data",
+        "environment",
+        "other"
+      ]
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1
+          },
+          "context": {
+            "type": "string",
+            "minLength": 1
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of evaluated units behind the value."
+          },
+          "stderr": {
+            "type": "number",
+            "minimum": 0
+          },
+          "ci_low": {
+            "type": "number"
+          },
+          "ci_high": {
+            "type": "number"
+          },
+          "ci_level": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1
+          }
+        },
+        "dependentRequired": {
+          "ci_low": [
+            "ci_high",
+            "ci_level"
+          ],
+          "ci_high": [
+            "ci_low",
+            "ci_level"
+          ],
+          "ci_level": [
+            "ci_low",
+            "ci_high"
+          ]
+        }
+      }
+    },
+    "parameters": {
+      "type": "object"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "enum": [
+              "code",
+              "data",
+              "log",
+              "report",
+              "environment",
+              "model",
+              "other"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "git_commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "availability": {
+            "enum": [
+              "versioned",
+              "local",
+              "external",
+              "restricted",
+              "ephemeral"
+            ],
+            "description": "Primary availability hint, not an access guarantee. Prefer ephemeral, restricted, local, versioned, then external when more than one description applies."
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "path"
+            ]
+          },
+          {
+            "required": [
+              "uri"
+            ]
+          }
+        ]
+      },
+      "minItems": 1
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "relation",
+          "target"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "relation": {
+            "enum": [
+              "run_of",
+              "supported_by",
+              "replicates",
+              "contradicts",
+              "extends",
+              "improves",
+              "derived_from",
+              "supersedes",
+              "compares_with",
+              "executes",
+              "assesses"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "software": {
+          "type": "string",
+          "minLength": 1
+        },
+        "environment": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+        },
+        "dataset": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the attempt began (created_at is when the record was written)."
+    },
+    "ended_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the attempt ended."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "experiment",
+              "run"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "status"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "experiment",
+              "run"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "completed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "failure_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "failed",
+              "aborted"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "finding"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "status"
+          ]
+        },
+        "anyOf": [
+          {
+            "required": [
+              "evidence"
+            ]
+          },
+          {
+            "required": [
+              "links"
+            ],
+            "properties": {
+              "links": {
+                "contains": {
+                  "required": [
+                    "relation"
+                  ],
+                  "properties": {
+                    "relation": {
+                      "const": "supported_by"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "run"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "links"
+        ],
+        "properties": {
+          "links": {
+            "contains": {
+              "required": [
+                "relation"
+              ],
+              "properties": {
+                "relation": {
+                  "const": "run_of"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "kind": {
+            "const": "finding"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "links"
+        ],
+        "properties": {
+          "links": {
+            "contains": {
+              "required": [
+                "relation"
+              ],
+              "properties": {
+                "relation": {
+                  "const": "assesses"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "format_version": "0.2",
+  "project_id": "e5f9b1d2-96b6-4ae7-85a4-529f7563505b",
+  "title": "Synthetic v0.2 assessment example",
+  "record_files": [
+    "records/0001.jsonl"
+  ],
+  "indexing": "none"
+}

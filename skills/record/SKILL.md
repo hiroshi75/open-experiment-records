@@ -7,16 +7,18 @@ Record in the project's experiment memory: $ARGUMENTS (if empty, record the mean
 session that is not yet recorded — search first to avoid duplicates).
 
 Rules (Open Experiment Records):
+- Read the manifest first. Write records supported by its format version (0.1 or 0.2). Never upgrade without user approval.
 - One self-contained `experiment` record per meaningful attempt (`status`: planned / completed / failed / aborted).
   Add `run` records (with a `run_of` link to the experiment ID) only when individual executions matter.
 - `outcome` (positive / negative / mixed / inconclusive) only when the intended test completed and a stated hypothesis
   or criterion was assessed. A crash, OOM or timeout is `status: failed` with `failure_type` (implementation,
   numerical, resource, data, environment, other) — never a negative outcome.
-- Metrics: real measured values only, with `unit` and `context` (dataset/split, n, baseline, uncertainty).
+- Metrics: real measured values only, with `unit` and `context` (dataset/split, baseline, method). In 0.2, use `n`, `stderr` and the complete `ci_low`/`ci_high`/`ci_level` group when available, and describe the uncertainty method. Use `started_at`/`ended_at` for actual activity times if known.
 - Evidence: reference existing files by project-relative `path` (or `uri`) with a `role`
   (code, data, log, report, environment, model, other); do not copy artifacts. Add `provenance`
   (agent, model, code_commit, …) when known. Never include secrets, credentials or private data.
-- Corrections are new records with a `supersedes` link; never edit existing lines.
+- In 0.2, link a baseline with `compares_with` and a plan with `executes` when applicable. For late outcome judgments, use a finding with `assesses` and supporting evidence, not a replacement execution record.
+- Corrections are new records with a `supersedes` link; never edit existing lines. For deterministic imports, use a stable UUID and `append --if-absent -`.
 
 Steps:
 1. Write the JSON object (omit `id`, `project_id`, `format_version`, `created_at`; the CLI fills them) and append it:

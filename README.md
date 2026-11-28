@@ -8,7 +8,7 @@ When an agent runs hundreds of experiments, the important question is not only *
 
 Open Experiment Records provides a simple, portable way to keep them with your own project. It works without an account, a server, a vector database, or a particular AI provider.
 
-> **Status:** v0.1 draft. Feedback and real-world adoption will guide the specification.
+> **Status:** v0.2 draft. Both v0.1 and v0.2 records are supported. Feedback and real-world adoption will guide the specification.
 
 ## Why use it?
 
@@ -44,7 +44,23 @@ python /path/to/open-experiment-records/tools/records.py search objective
 python /path/to/open-experiment-records/tools/records.py validate
 ```
 
-The append command generates the record ID, project ID, version and timestamp if absent. It prints the saved ID. You can also write the files directly with any language.
+The append command generates the record ID, project ID, version and timestamp if absent. It prints the saved ID. You can also write the files directly with any language. New projects default to v0.2.
+
+### Upgrade an existing v0.1 project
+
+Pull the latest implementation, then run the following in your research project:
+
+```sh
+python /path/to/open-experiment-records/tools/records.py validate
+python /path/to/open-experiment-records/tools/records.py upgrade
+python /path/to/open-experiment-records/tools/records.py validate
+```
+
+Only the manifest version changes. Existing records and their IDs stay unchanged. New records default to v0.2. A v0.2 manifest can include both versions; older v0.1 readers cannot read new v0.2 records. If you need to keep older tooling, stay on v0.1 or initialize with `--format-version 0.1`.
+
+The new version supports experiment start/end times, uncertainty in metrics, explicit evidence availability, control and plan links, and judgments recorded separately as findings. See [the v0.2 example](examples/assessment/) and [changelog](CHANGELOG.md).
+
+For local reuse, the CLI supports `search --where parameters.seed=42`, `--since` (RFC 3339 timestamp), and `--current` (exclude superseded records). For repeated imports, use a stable UUID and `append --if-absent -` to avoid duplicates without overwriting conflicting data.
 
 ## A small format, not a new tracking service
 

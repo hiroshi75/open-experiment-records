@@ -1,14 +1,18 @@
 # Changelog
 
-## Unreleased (reference tools; no format change)
+## Unreleased
 
-- `--where` (and the internal path lookup) resolves keys that contain dots, so namespaced extensions such as
-  `extensions.org.example.ml.seed` can be filtered. Before, such paths silently matched nothing.
-- `init` writes `.gitignore` (`.oer.lock`) and `.gitattributes` (`merge=union` for shards) in the record root;
-  `--no-git-files` opts out. Appends on two branches now merge without conflict.
-- `validate` explains duplicate IDs as identical (e.g. after a merge; keep one copy) or conflicting.
-- The SessionStart hook prints the shell-usable launcher path; docs show a project wrapper for shells and worktrees.
-- Proposal 0003 (discussion): source-stated verdicts for retrospective records, and commit-only evidence.
+The record format remains v0.2. See [proposal 0002](docs/proposals/0002-adoption-feedback.md) for v0.3 candidates
+from a second adoption. These are not part of the format yet.
+
+- Supported Python entry point `search_records()`, with the same semantics as the CLI search; the CLI now uses it.
+- Field-scoped term search: `search --in KEY.PATH` (repeatable).
+- Plugin docs: how to enable the plugin in each project.
+
+- Dotted namespace keys work in scoped and structured search.
+- Duplicate-ID diagnostics distinguish identical and conflicting records using content digests.
+- Optional union merge, lock-file ignores and checkout-boundary-aware launcher discovery.
+- Directory/commit evidence clarified; proposal 0003 records other candidates.
 
 ## v0.2.1 reference tools and plugin
 

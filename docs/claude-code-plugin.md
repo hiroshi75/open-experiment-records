@@ -14,6 +14,25 @@ From a shell: `claude plugin marketplace add hiroshi75/open-experiment-records` 
 `claude plugin install open-experiment-records@open-experiment-records`. For a local checkout during development:
 `claude --plugin-dir /path/to/open-experiment-records`.
 
+### Enable it in each project
+
+A project-scoped install enables the plugin only for the project in which it was installed. To use the installed
+plugin in another project, enable it there in `.claude/settings.json` (commit this file if collaborators should get
+the plugin too), then restart Claude Code in that project:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "open-experiment-records": {"source": {"source": "github", "repo": "hiroshi75/open-experiment-records"}}
+  },
+  "enabledPlugins": {"open-experiment-records@open-experiment-records": true}
+}
+```
+
+Alternatively, run `/plugin install open-experiment-records@open-experiment-records` again from that project, or
+install it at user scope to enable it everywhere. Enabling the plugin does not create `experiment-records/`; use
+`/open-experiment-records:init`.
+
 ## What it adds
 
 | Component | Purpose |
@@ -24,31 +43,18 @@ From a shell: `claude plugin marketplace add hiroshi75/open-experiment-records` 
 | `/open-experiment-records:record [what]` | Append experiment / run / failure records |
 | `/open-experiment-records:finding <claim>` | Record a cross-experiment finding with `supported_by` links |
 | `/open-experiment-records:validate` | Validate against the schemas |
-| SessionStart hook | Read-only. If the project has `experiment-records/manifest.json`, adds aggregate counts (no titles or free text) and the shell-usable launcher path to the session context. A bounded scan of up to 64 shards, 2 MiB and approximately 2 s may be partial. Silent otherwise. Standard library only; 10 s hook timeout |
+| SessionStart hook | Read-only. If the project has `experiment-records/manifest.json`, adds aggregate counts (no titles or free text) to the session context. A bounded scan of up to 64 shards, 2 MiB and approximately 2 s may be partial. Silent otherwise. Standard library only; 10 s hook timeout |
 | `scripts/oer` | Launcher for `tools/records.py`: finds the nearest `experiment-records/`, then uses a Python that already has `jsonschema`, else `uv run --with`, else a private venv in `${OER_HOME:-~/.cache/open-experiment-records}` |
 
-## Calling the CLI from a shell or a worktree
+## Calling the CLI from a shell or worktree
 
-`${CLAUDE_PLUGIN_ROOT}` is set only while a plugin skill or hook runs. An agent's ordinary Bash calls, project scripts
-and worktrees do not see it, and the installed copy lives under a versioned cache path. The SessionStart hook therefore
-also prints the absolute launcher path (`CLI for shell use: ".../scripts/oer"`). The path names the plugin's installed
-files and carries no record content. For a fixed path inside your project, a small wrapper works:
+The SessionStart hook can report the installed launcher path (Bash-quoted). This may disclose a local username or directory to the model context; set OER_SESSION_CLI_PATH=0 in the hook environment to omit it. Do not interpolate untrusted strings into shell code.
 
-```sh
-#!/usr/bin/env bash
-# scripts/oer in your project: run the newest installed plugin CLI on this checkout's records
-set -euo pipefail
-base="$HOME/.claude/plugins/cache/open-experiment-records/open-experiment-records"
-oer="${CLAUDE_PLUGIN_ROOT:-$base/$(ls -1 "$base" | sort -V | tail -1)}/scripts/oer"
-exec "$oer" --root "$(cd "$(dirname "$0")/.." && pwd)/experiment-records" "$@"
-```
-
-Pass `--root` explicitly as above when the wrapper may run from a nested directory or a worktree that sits inside the
-main checkout. Otherwise the nearest `experiment-records/` found upward may belong to a different checkout.
+Use an explicitly configured checkout or installed launcher and pass --root /path/to/experiment-records before the subcommand. Discovery stops at the nearest Git checkout boundary, including a worktree's .git file.
 
 ## Privacy
 
-The plugin stores records locally and does not push, publish, enable indexing or set a metadata license. Initialization and recording commands do write local files. The SessionStart summary enters Claude's session context; explicit searches and agent reads can expose record content to the configured model provider under its data policies. Set OER_SESSION_SUMMARY=0 in the hook environment to disable the summary. The launcher may download dependencies or Python from package repositories if not already installed. Review your model provider and dependency policy before use with sensitive projects. The format's indexing setting is not a model-context privacy control.
+The plugin stores records locally and does not push, publish, enable indexing or set a metadata license. Initialization and recording commands do write local files. The SessionStart summary and optional launcher path enter Claude's session context; explicit searches and agent reads can expose record content to the configured model provider under its data policies. Set OER_SESSION_SUMMARY=0 in the hook environment to disable the summary. The launcher may download dependencies or Python from package repositories if not already installed. Review your model provider and dependency policy before use with sensitive projects. The format's indexing setting is not a model-context privacy control.
 
 ## Updating and using v0.2
 

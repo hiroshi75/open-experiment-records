@@ -41,25 +41,24 @@ oer.append_record(root, {"id": rid, "kind": "run", "title": "Synthetic example r
 current = oer.load_records(root, current=True, validate=True)
 ```
 
+To search from code with the CLI's semantics (filters, `current`, `assessed`, field-scoped terms):
+
+```python
+rows = oer.search_records(root, ["timeout"], kind="run", status="failed", current=True)
+hits = oer.search_records(root, "temperature", fields=["title", "summary"], limit=20)
+```
+
 `append_record` validates against the record's own version, takes the project-wide lock shared with the CLI, fills
 generated fields and returns the ID; with `if_absent=True` an identical retry is a no-op and conflicting content is an
-error. The input dictionary is not modified. These two functions are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package).
+error. The input dictionary is not modified. `append_record`, `load_records` and `search_records` are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package). `search_records()` returns unchanged records as a list, defaults to 20 matches just like the CLI, and accepts `limit=0` for unlimited results. It validates filter arguments, not the scientific claims. Use an explicit limit for agent context.
 
 ## Branches, worktrees and the default shard
 
-- `append` writes to the first entry of `record_files` unless `--shard` is given. Keep the shard for new records first,
-  and list imported or archived shards after it.
-- Shards are append-only, so two branches that both append to the same shard always conflict at the end of the file in
-  Git. `init` writes `experiment-records/.gitattributes` with `records/**/*.jsonl merge=union`, which keeps the lines
-  from both sides. For an existing project, add that line yourself. `init` also writes `.gitignore` for the `.oer.lock`
-  file. Use `--no-git-files` to skip both.
-- Run `validate` after every merge. A union merge can produce a duplicate ID when the same record, for example an
-  idempotent import, was appended on both branches. `validate` says whether the copies are identical, in which case
-  keep one, or conflicting.
-- The advisory lock covers one checkout. Writers in different worktrees do not coordinate through it; they rely on
-  unique IDs and the merge rule above.
-- `--where` paths are split on dots. A key that itself contains dots, such as the extension namespace
-  `org.example.ml`, still resolves: `--where extensions.org.example.ml.seed=42`.
+- Append writes to the first entry of record_files unless --shard is given.
+- Init creates a record-root .gitignore for the lock without overwriting existing files. Opt into --git-union-merge to also create .gitattributes with records/**/*.jsonl merge=union. Prefer separate shards for independent worktrees. Union merge can silently combine incompatible edits; use it only on append-only shards.
+- Review the merge diff and run validate after every merge. Verify expected IDs are retained. Identical duplicate records can be deduplicated; conflicting content requires investigation.
+- The lock coordinates writers in one checkout, not different worktrees. Use unique IDs, coordinate manifest edits and pass --root explicitly.
+- --where and --in resolve dotted keys such as extensions.org.example.ml.seed. Shorter splits have precedence when both fully resolve. Lookup does not automatically traverse arrays.
 
 ## For agent developers
 

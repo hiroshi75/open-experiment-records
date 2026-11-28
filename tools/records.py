@@ -5,6 +5,7 @@ Also importable: append_record(root, record, shard=None, if_absent=False) and lo
 import argparse
 import contextlib
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -176,11 +177,17 @@ def init(args):
         handle.write("\n")
     print(path)
     if args.git_files:
-        for name, text in GIT_FILES.items():
+        names = [".gitignore"]
+        if args.git_union_merge:
+            names.append(".gitattributes")
+        for name in names:
             target = root / name
-            if not target.exists():
-                target.write_text(text, encoding="utf-8")
-                print(target)
+            try:
+                with target.open("x", encoding="utf-8") as handle:
+                    handle.write(GIT_FILES[name])
+            except FileExistsError:
+                continue
+            print(target)
 
 
 # Written by init (never overwritten). Shards are append-only JSONL, so a union merge keeps the records appended
@@ -192,24 +199,27 @@ GIT_FILES = {
 }
 
 
+def record_digest(record):
+    canonical = json.dumps(record, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).digest()
+
+
+def checked_records(root, manifest):
+    seen = {}
+    for record in iter_records(root, manifest, validate=True):
+        rid = record["id"]
+        digest = record_digest(record)
+        if rid in seen:
+            reason = "identical content; keep one unchanged copy" if seen[rid] == digest else "conflicting content; investigate"
+            raise ValueError(f"Duplicate record ID: {rid} ({reason})")
+        seen[rid] = digest
+        yield record
+
+
 def validate(args):
     manifest = load_manifest(args.root)
-    ids = set()
-    seen = {}
-    for record in iter_records(args.root, manifest, validate=True):
-        if record["id"] in seen:
-            raise ValueError(duplicate_message(record, seen[record["id"]]))
-        seen[record["id"]] = record
-        ids.add(record["id"])
-    print(f"Valid: {len(ids)} records in {len(manifest['record_files'])} shard(s)")
-
-
-def duplicate_message(record, first):
-    canonical = lambda obj: json.dumps(obj, sort_keys=True, ensure_ascii=False, allow_nan=False)
-    if canonical(record) == canonical(first):
-        return (f"Duplicate record ID: {record['id']} (identical content, e.g. the same record appended on two "
-                "merged branches; keep one copy)")
-    return f"Duplicate record ID: {record['id']} (conflicting content)"
+    count = sum(1 for _ in checked_records(args.root, manifest))
+    print(f"Valid: {count} records in {len(manifest['record_files'])} shard(s)")
 
 
 def append_record(root, record, *, shard=None, if_absent=False):
@@ -271,13 +281,7 @@ def load_records(root, *, current=False, validate=False):
     """
     root = Path(root)
     manifest = load_manifest(root)
-    records = list(iter_records(root, manifest, validate=validate))
-    if validate:
-        ids = set()
-        for record in records:
-            if record["id"] in ids:
-                raise ValueError(f"Duplicate record ID: {record['id']}")
-            ids.add(record["id"])
+    records = list(checked_records(root, manifest) if validate else iter_records(root, manifest))
     if current:
         superseded = superseded_ids(records)
         records = [record for record in records if record["id"] not in superseded]
@@ -300,11 +304,8 @@ def upgrade(args):
     """Explicitly upgrade the manifest; preserve every existing record and its ID."""
     with locked(args.root):
         manifest = load_manifest(args.root)
-        ids = set()
-        for record in iter_records(args.root, manifest, validate=True):
-            if record["id"] in ids:
-                raise ValueError(f"Duplicate record ID: {record['id']}")
-            ids.add(record["id"])
+        for _ in checked_records(args.root, manifest):
+            pass
         if manifest["format_version"] == "0.2":
             print("Manifest already at 0.2")
             return
@@ -332,22 +333,24 @@ MISSING = object()
 
 
 def get_path(record, dotted):
-    """Resolve a dotted path. A key that itself contains dots (e.g. an extension namespace such as
-    "org.example.ml") matches when no shorter split resolves: extensions.org.example.ml.seed works."""
-    return _resolve(record, dotted.split("."))
-
-
-def _resolve(value, parts):
-    if not parts:
-        return value
-    if not isinstance(value, dict):
-        return MISSING
-    for end in range(1, len(parts) + 1):
-        key = ".".join(parts[:end])
-        if key in value:
-            found = _resolve(value[key], parts[end:])
-            if found is not MISSING:
-                return found
+    """Shortest fully resolving split first, with bounded backtracking."""
+    parts = dotted.split(".")
+    if len(parts) > 64 or len(dotted) > 4096 or not all(parts):
+        raise ValueError("Invalid or excessively long field path")
+    stack = [(record, 0)]
+    steps = 0
+    while stack:
+        value, start = stack.pop()
+        steps += 1
+        if steps > 4096:
+            raise ValueError("Field path has too many ambiguous resolutions")
+        if start == len(parts):
+            return value
+        if isinstance(value, dict):
+            for end in range(len(parts), start, -1):
+                key = ".".join(parts[start:end])
+                if key in value:
+                    stack.append((value[key], end))
     return MISSING
 
 
@@ -436,37 +439,98 @@ def table_line(record, judged):
     return f"{when}  {record['kind']:<10} {state:<9} own={own} assessed={assessed}  {record['id']}  {title}"
 
 
-def search(args):
-    manifest = load_manifest(args.root)
-    terms = [part.casefold() for term in args.query for part in term.split()]
-    conditions = parse_where(args.where)
-    since = parse_time(args.since) if args.since else None
+def _search(root, manifest, query=(), *, kind=None, status=None, outcome=None, tag=None, where=None, since=None,
+            current=False, assessed=False, fields=None, need_judged=False):
+    """Yield (record, judged) for matching records, streaming the shards."""
+    terms = [part.casefold() for term in query for part in term.split()]
+    conditions = parse_where(where)
+    since = parse_time(since) if since else None
+    for field in fields or ():
+        if not all(field.split(".")):
+            raise ValueError(f"Invalid field path: {field!r}")
     # Stream JSONL instead of materializing every record. Keep only relation-derived IDs/outcomes.
-    needs_assessments = args.assessed or args.format == "table"
-    superseded = superseded_ids(iter_records(args.root, manifest)) if (
-        args.current or needs_assessments) else set()
-    judged = assessed_outcomes(iter_records(args.root, manifest), superseded) if needs_assessments else {}
-    if not args.current:
+    needs_assessments = assessed or need_judged
+    superseded = superseded_ids(iter_records(root, manifest)) if (current or needs_assessments) else set()
+    judged = assessed_outcomes(iter_records(root, manifest), superseded) if needs_assessments else {}
+    if not current:
         superseded = set()
-    count = 0
-    for record in iter_records(args.root, manifest):
+    for record in iter_records(root, manifest):
         if record["id"] in superseded:
             continue
         if conditions and not matches_where(record, conditions):
             continue
         if since and parse_time(record["created_at"]) < since:
             continue
-        if any(getattr(args, key) is not None and record.get(key) != getattr(args, key)
-               for key in ("kind", "status")):
+        if (kind is not None and record.get("kind") != kind) or (status is not None and record.get("status") != status):
             continue
-        if args.outcome is not None and record.get("outcome") != args.outcome and not (
-                args.assessed and args.outcome in judgments_for(record, judged)):
+        if outcome is not None and record.get("outcome") != outcome and not (
+                assessed and outcome in judgments_for(record, judged)):
             continue
-        if args.tag and args.tag.casefold() not in [tag.casefold() for tag in record.get("tags", [])]:
+        if tag and tag.casefold() not in [t.casefold() for t in record.get("tags", [])]:
             continue
-        searchable = dump(record).casefold()
-        if not all(term in searchable for term in terms):
-            continue
+        if terms:
+            if fields:
+                parts = [get_path(record, f) for f in fields]
+                searchable = " ".join(dump(v) for v in parts if v is not MISSING).casefold()
+            else:
+                searchable = dump(record).casefold()
+            if not all(term in searchable for term in terms):
+                continue
+        yield record, judged
+
+
+def search_records(root, query=(), *, kind=None, status=None, outcome=None, tag=None, where=None, since=None,
+                   current=False, assessed=False, fields=None, limit=20):
+    """Return matching records as a list (supported Python entry point; same semantics as the CLI search).
+
+    query: terms (case-insensitive AND substring). fields: optional dotted paths (e.g. ["title", "summary"]) that
+    restrict where terms must occur; default is the whole record. where: ["key.path=value", ...].
+    since: RFC 3339 string. Default limit=20, matching the CLI; limit=0 means unlimited.
+    Records are returned unchanged. Use a stable snapshot for a consistent read.
+    """
+    root = Path(root)
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+        raise ValueError("limit must be a nonnegative integer")
+    for name, value, choices in (
+        ("kind", kind, ("experiment", "run", "finding")),
+        ("status", status, ("planned", "completed", "failed", "aborted")),
+        ("outcome", outcome, ("positive", "negative", "mixed", "inconclusive")),
+    ):
+        if value is not None and value not in choices:
+            raise ValueError(f"Invalid {name}: {value!r}")
+    def strings(value, name):
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            value = (value,)
+        try:
+            result = tuple(value)
+        except TypeError as exc:
+            raise ValueError(f"{name} must contain strings") from exc
+        if any(not isinstance(item, str) for item in result):
+            raise ValueError(f"{name} must contain strings")
+        return result
+    query = strings(query, "query")
+    fields = strings(fields, "fields")
+    where = strings(where, "where")
+    if tag is not None and not isinstance(tag, str):
+        raise ValueError("tag must be a string")
+    out = []
+    for record, _ in _search(root, load_manifest(root), query, kind=kind, status=status, outcome=outcome, tag=tag,
+                             where=where, since=since, current=current, assessed=assessed, fields=fields):
+        out.append(record)
+        if limit and len(out) >= limit:
+            break
+    return out
+
+
+def search(args):
+    manifest = load_manifest(args.root)
+    count = 0
+    for record, judged in _search(args.root, manifest, args.query, kind=args.kind, status=args.status,
+                                  outcome=args.outcome, tag=args.tag, where=args.where, since=args.since,
+                                  current=args.current, assessed=args.assessed, fields=args.fields,
+                                  need_judged=args.format == "table"):
         print(table_line(record, judged) if args.format == "table" else dump(record))
         count += 1
         if args.limit and count >= args.limit:
@@ -493,12 +557,15 @@ def main(argv=None):
     command.add_argument("--title", required=True)
     command.add_argument("--format-version", choices=VERSIONS, default="0.2",
                          help="Format version for the manifest and new records (default: 0.2 draft)")
-    command.add_argument("--no-git-files", dest="git_files", action="store_false",
-                         help="Do not write .gitignore (lock file) and .gitattributes (union merge of shards)")
+    git_options = command.add_mutually_exclusive_group()
+    git_options.add_argument("--no-git-files", dest="git_files", action="store_false",
+                             help="Do not write Git helper files")
+    git_options.add_argument("--git-union-merge", action="store_true",
+                             help="Opt into union merge of append-only shards; review and validate each merge")
     command.set_defaults(func=init)
     command = sub.add_parser("append", help="Append a record from JSON file or stdin (-)")
     command.add_argument("file")
-    command.add_argument("--shard", help="Existing shard listed in the manifest (default: the first entry of record_files)")
+    command.add_argument("--shard", help="Existing shard listed in the manifest (default: first entry of record_files)")
     command.add_argument("--if-absent", action="store_true", help="Idempotent retry using an explicit stable ID; reject conflicting content")
     command.set_defaults(func=append)
     command = sub.add_parser("upgrade", help="Explicitly upgrade the manifest to 0.2 without rewriting records")
@@ -519,6 +586,8 @@ def main(argv=None):
                          help="Hide records that another record supersedes")
     command.add_argument("--assessed", action="store_true",
                          help="With --outcome, also match experiments/runs judged so by a non-superseded assessing finding (v0.2)")
+    command.add_argument("--in", dest="fields", action="append", metavar="KEY.PATH",
+                         help="Match query terms only in this field (repeatable, e.g. --in title --in summary)")
     command.add_argument("--format", choices=("jsonl", "table"), default="jsonl",
                          help="jsonl (default) or table (date, kind, status, own and assessed outcomes, ID, bounded title)")
     command.set_defaults(func=search)

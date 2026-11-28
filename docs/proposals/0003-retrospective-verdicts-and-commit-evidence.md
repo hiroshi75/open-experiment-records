@@ -78,7 +78,11 @@ search still matches key names.
 
 **Cost.** Results change for queries that relied on matching key names. That behaviour is unlikely to be intended.
 
-## Reference-tool fixes shipped with this proposal (no format change)
+## Maintainer review
+
+B1 merits versioned source-reported verdicts without confusing execution failures with scientific outcomes. B2 is adopted as a clarification. B3 is appropriate for the next tools version with a compatibility option. The union merge driver is opt-in; the hook path can be disabled.
+
+## Reference-tool fixes originally proposed (no format change)
 
 1. `--where` resolves keys containing dots. §3 recommends dotted extension namespaces such as `org.example.ml`, but
    `--where extensions.org.example.ml.seed=42` previously split the namespace and matched nothing, silently.

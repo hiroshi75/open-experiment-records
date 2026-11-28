@@ -80,7 +80,7 @@ class TestBranchMerge(Base):
     def test_init_writes_git_files(self):
         self.init()
         self.assertIn(".oer.lock", (self.root / ".gitignore").read_text(encoding="utf-8"))
-        self.assertIn("merge=union", (self.root / ".gitattributes").read_text(encoding="utf-8"))
+        self.assertFalse((self.root / ".gitattributes").exists())
         self.assertEqual(cli(self.root, "validate").returncode, 0)
 
     def test_no_git_files(self):
@@ -89,7 +89,7 @@ class TestBranchMerge(Base):
         self.assertFalse((self.root / ".gitattributes").exists())
 
     def test_appends_on_two_branches_merge_cleanly(self):
-        self.init()
+        self.init("--git-union-merge")
         self.assertEqual(self.git("init", "-q", "-b", "main").returncode, 0)
         attr = self.git("check-attr", "merge", "experiment-records/records/0001.jsonl").stdout
         self.assertIn("merge: union", attr)
@@ -121,16 +121,38 @@ class TestBranchMerge(Base):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(rid, result.stderr)
         self.assertIn("identical content", result.stderr)
+        record = json.loads(line)
+        record["summary"] = "Conflicting content"
+        shard.write_text(line + "\n" + json.dumps(record) + "\n", encoding="utf-8")
+        result = cli(self.root, "validate")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("conflicting content", result.stderr)
 
 
 class TestSessionHookCliPath(Base):
     def test_hook_prints_shell_launcher(self):
         self.init()
-        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.project)}
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.project), "OER_SESSION_SUMMARY": "1", "OER_SESSION_CLI_PATH": "1"}
         result = subprocess.run([sys.executable, str(BASE / "scripts" / "session_start.py")], env=env,
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(str((BASE / "scripts" / "oer").resolve()), result.stdout)
+        import shlex
+        self.assertIn(shlex.quote(str((BASE / "scripts" / "oer").resolve())), result.stdout)
+        env["OER_SESSION_CLI_PATH"] = "0"
+        result = subprocess.run([sys.executable, str(BASE / "scripts" / "session_start.py")], env=env,
+                                capture_output=True, text=True)
+        self.assertNotIn("CLI for shell use", result.stdout)
+
+    def test_hook_stops_at_nested_checkout(self):
+        self.init()
+        nested = self.project / "nested"
+        nested.mkdir()
+        (nested / ".git").touch()
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(nested), "OER_SESSION_SUMMARY": "1"}
+        result = subprocess.run([sys.executable, str(BASE / "scripts" / "session_start.py")], env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
 
 
 if __name__ == "__main__":

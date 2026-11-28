@@ -2,6 +2,7 @@
 from collections import Counter
 import json
 import os
+import shlex
 from pathlib import Path
 import sys
 import time
@@ -19,6 +20,8 @@ def find_root(start):
         candidate = directory / "experiment-records" / "manifest.json"
         if candidate.is_file():
             return candidate.parent
+        if (directory / ".git").exists():
+            break
     return None
 
 
@@ -117,7 +120,8 @@ def main():
     print("Search prior attempts before planning new experiments with /open-experiment-records:search; record meaningful results with /open-experiment-records:record.")
     # ${CLAUDE_PLUGIN_ROOT} is set only inside plugin skills; give the shell-usable launcher path for Bash calls.
     launcher = Path(__file__).resolve().parent / "oer"
-    print(f'CLI for shell use: "{launcher}" search|show|append|validate (finds the nearest experiment-records/).')
+    if os.environ.get("OER_SESSION_CLI_PATH") != "0" and "\n" not in str(launcher) and "\r" not in str(launcher):
+        print(f"CLI for shell use (Bash): {shlex.quote(str(launcher))}; pass --root explicitly for worktrees.")
     return 0
 
 

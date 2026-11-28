@@ -8,7 +8,7 @@ When an agent runs hundreds of experiments, the important question is not only *
 
 Open Experiment Records provides a simple, portable way to keep them with your own project. It works without an account, a server, a vector database, or a particular AI provider.
 
-> **Status:** v0.2 draft. Both v0.1 and v0.2 records are supported. Feedback and real-world adoption will guide the specification.
+> **Status:** v0.3 draft. v0.1 and v0.2 records remain supported. Feedback and real-world adoption will guide the specification.
 
 ## Why use it?
 
@@ -44,9 +44,9 @@ python /path/to/open-experiment-records/tools/records.py search objective
 python /path/to/open-experiment-records/tools/records.py validate
 ```
 
-The append command generates the record ID, project ID, version and timestamp if absent. It prints the saved ID. You can also write the files directly with any language. New projects default to v0.2.
+The append command generates the record ID, project ID, version and timestamp if absent. It prints the saved ID. You can also write the files directly with any language. New projects default to v0.3.
 
-### Upgrade an existing v0.1 project
+### Upgrade an existing v0.1 or v0.2 project
 
 Pull the latest implementation, then run the following in your research project:
 
@@ -56,7 +56,7 @@ python /path/to/open-experiment-records/tools/records.py upgrade
 python /path/to/open-experiment-records/tools/records.py validate
 ```
 
-Only the manifest version changes. Existing records and their IDs stay unchanged. New records default to v0.2. A v0.2 manifest can include both versions; older v0.1 readers cannot read new v0.2 records. If you need to keep older tooling, stay on v0.1 or initialize with `--format-version 0.1`.
+Only the manifest version changes. Existing records and their IDs stay unchanged. New records default to v0.3 after upgrade. The manifest may list all earlier record versions. Older readers cannot read newer records; use `--format-version 0.1` or `0.2` when needed.
 
 The new version supports experiment start/end times, uncertainty in metrics, explicit evidence availability, control and plan links, and judgments recorded separately as findings. See [the v0.2 example](examples/assessment/) and [changelog](CHANGELOG.md).
 
@@ -72,6 +72,10 @@ python tools/records.py --root examples/assessment/experiment-records search --k
 ```
 
 The compact table distinguishes a record's own outcome from outcomes of non-superseded assessing findings. Different assessments may disagree. With `--assessed`, an outcome filter matches the direct outcome **or** an active assessment of a completed experiment/run. JSONL remains the default and always returns the stored record unchanged; use `show <id>` and inspect the relevant findings and their evidence for details.
+
+## What v0.3 adds
+
+Optional paused/resumes and revises semantics, metric labels, evidence fragments, capture/import provenance, date-only or independently precise activity times, and source-reported verdicts with explicit outcome basis. Search matches values rather than field names by default (`--include-keys` restores legacy matching); use `--outcome-basis reported` or `criterion` and exact JSON Pointer paths such as `/metrics/0/labels/split`. See the [v0.3 specification](SPECIFICATION.md) and [example](examples/retrospective/).
 
 ## A small format, not a new tracking service
 

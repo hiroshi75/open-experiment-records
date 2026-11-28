@@ -56,11 +56,11 @@ Use an explicitly configured checkout or installed launcher and pass --root /pat
 
 The plugin stores records locally and does not push, publish, enable indexing or set a metadata license. Initialization and recording commands do write local files. The SessionStart summary and optional launcher path enter Claude's session context; explicit searches and agent reads can expose record content to the configured model provider under its data policies. Set OER_SESSION_SUMMARY=0 in the hook environment to disable the summary. The launcher may download dependencies or Python from package repositories if not already installed. Review your model provider and dependency policy before use with sensitive projects. The format's indexing setting is not a model-context privacy control.
 
-## Updating and using v0.2
+## Updating and using v0.3
 
 Refresh the marketplace and update the installed plugin using Claude Code's plugin management interface. Restart or reload Claude Code as required by your version.
 
-New projects use v0.2 by default. Existing v0.1 projects continue to work without migration. To opt into v0.2, run the bundled launcher with `upgrade` (or use `python tools/records.py --root /path/to/experiment-records upgrade` from a checkout). The command validates existing records and changes only the manifest version. The agent must not upgrade an existing project without permission.
+New projects use v0.3 by default. Existing v0.1 and v0.2 projects continue to work without migration. To opt into v0.3, run the bundled launcher with `upgrade` (or use `python tools/records.py --root /path/to/experiment-records upgrade` from a checkout). The command validates existing records and changes only the manifest version. The agent must not upgrade an existing project without permission.
 
 ## Project-specific automation
 

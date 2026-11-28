@@ -107,7 +107,7 @@ class TestV02(unittest.TestCase):
         self.assertEqual(append(root, record).returncode, 0)
         before = (root / "records/0001.jsonl").read_bytes()
         self.assertNotEqual(append(root, {**record, "format_version": "0.2"}).returncode, 0)
-        self.assertEqual(cli(root, "upgrade").returncode, 0)
+        self.assertEqual(cli(root, "upgrade", "--to", "0.2").returncode, 0)
         self.assertEqual((root / "records/0001.jsonl").read_bytes(), before)
         self.assertEqual(append(root, {**record, "started_at": "2026-01-01T00:00:00Z"}).returncode, 0)
         self.assertEqual(cli(root, "validate").returncode, 0)

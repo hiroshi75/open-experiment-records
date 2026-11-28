@@ -1,4 +1,4 @@
-"""Small local reference CLI for Open Experiment Records v0.1 and v0.2.
+"""Small local reference CLI for Open Experiment Records v0.1–v0.3.
 
 Also importable: append_record(root, record, shard=None, if_absent=False) and load_records(root, current=False).
 """
@@ -18,7 +18,12 @@ from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import ValidationError
 
 SCHEMAS = Path(os.environ.get("OER_SCHEMA_DIR") or Path(__file__).resolve().parents[1] / "schema")
-VERSIONS = ("0.1", "0.2")
+VERSIONS = ("0.1", "0.2", "0.3")
+LATEST_VERSION = VERSIONS[-1]
+STATUSES = ("planned", "completed", "failed", "aborted", "paused")
+OUTCOMES = ("positive", "negative", "mixed", "inconclusive")
+OUTCOME_BASES = ("criterion", "reported")
+REPLACEMENT_RELATIONS = ("supersedes", "revises")
 
 
 def reject_constant(value):
@@ -121,9 +126,17 @@ def check_record(record, manifest, label):
     check(record_validator(record), record, label)
     if record["project_id"] != manifest["project_id"]:
         raise ValueError(f"{label}: project_id differs from manifest")
-    if record["format_version"] == "0.2":
+    if record["format_version"] in ("0.2", "0.3"):
         if "started_at" in record and "ended_at" in record:
-            if parse_time(record["started_at"]) > parse_time(record["ended_at"]):
+            start, end = record["started_at"], record["ended_at"]
+            if len(start) == 10 and len(end) == 10:
+                backwards = dt.date.fromisoformat(start) > dt.date.fromisoformat(end)
+            elif len(start) != 10 and len(end) != 10:
+                backwards = parse_time(start) > parse_time(end)
+            else:
+                # A calendar date lacks timezone and clock time: do not invent either.
+                backwards = False
+            if backwards:
                 raise ValueError(f"{label}: started_at must not be after ended_at")
         for metric in record.get("metrics", []):
             if "ci_low" in metric and metric["ci_low"] > metric["ci_high"]:
@@ -131,6 +144,12 @@ def check_record(record, manifest, label):
         for link in record.get("links", []):
             if link["target"] == record["id"]:
                 raise ValueError(f"{label}: relation must not target its own record")
+    if record["format_version"] == "0.3":
+        imported = record.get("provenance", {}).get("import", {})
+        if "namespace" in imported:
+            expected = str(uuid.uuid5(uuid.UUID(imported["namespace"]), imported["key"]))
+            if expected != record["id"]:
+                raise ValueError(f"{label}: ID does not match provenance.import UUIDv5 namespace and key")
 
 
 def iter_records(root, manifest, *, validate=False):
@@ -168,7 +187,7 @@ def init(args):
         "record_files": [name],
         "indexing": "none",
     }
-    check(validator("manifest", "0.2" if args.format_version == "0.2" else "0.1"), manifest, "manifest")
+    check(validator("manifest", args.format_version), manifest, "manifest")
     shard.parent.mkdir(parents=True, exist_ok=True)
     with shard.open("x", encoding="utf-8"):
         pass
@@ -290,7 +309,7 @@ def load_records(root, *, current=False, validate=False):
 
 def superseded_ids(records):
     return {link["target"] for record in records for link in record.get("links", [])
-            if link.get("relation") == "supersedes"}
+            if link.get("relation") in REPLACEMENT_RELATIONS}
 
 
 def append(args):
@@ -306,11 +325,14 @@ def upgrade(args):
         manifest = load_manifest(args.root)
         for _ in checked_records(args.root, manifest):
             pass
-        if manifest["format_version"] == "0.2":
-            print("Manifest already at 0.2")
+        version = args.to
+        if VERSIONS.index(version) < VERSIONS.index(manifest["format_version"]):
+            raise ValueError("Manifest downgrade is not supported")
+        if manifest["format_version"] == version:
+            print(f"Manifest already at {version}")
             return
-        manifest["format_version"] = "0.2"
-        check(validator("manifest", "0.2"), manifest, "manifest")
+        manifest["format_version"] = version
+        check(validator("manifest", version), manifest, "manifest")
         target = args.root / "manifest.json"
         temporary = None
         try:
@@ -326,14 +348,29 @@ def upgrade(args):
         finally:
             if temporary is not None and temporary.exists():
                 temporary.unlink()
-    print("Manifest upgraded to 0.2; existing records preserved")
+    print(f"Manifest upgraded to {version}; existing records preserved")
 
 
 MISSING = object()
 
 
 def get_path(record, dotted):
-    """Shortest fully resolving split first, with bounded backtracking."""
+    """Dotted paths, or exact JSON Pointer paths starting with slash."""
+    if dotted.startswith("/"):
+        value = record
+        for token in dotted[1:].split("/"):
+            if "~" in token:
+                import re
+                if re.search(r"~(?![01])", token):
+                    raise ValueError("Invalid JSON Pointer escape")
+            key = token.replace("~1", "/").replace("~0", "~")
+            if isinstance(value, dict) and key in value:
+                value = value[key]
+            elif isinstance(value, list) and key.isascii() and key.isdigit() and len(key) <= 16 and (key == "0" or not key.startswith("0")) and int(key) < len(value):
+                value = value[int(key)]
+            else:
+                return MISSING
+        return value
     parts = dotted.split(".")
     if len(parts) > 64 or len(dotted) > 4096 or not all(parts):
         raise ValueError("Invalid or excessively long field path")
@@ -360,7 +397,7 @@ def parse_where(items):
         if "=" not in item:
             raise ValueError(f"--where expects key.path=value, got {item!r}")
         key, raw = item.split("=", 1)
-        if not all(key.split(".")):
+        if not key.startswith("/") and not all(key.split(".")):
             raise ValueError(f"Invalid field path: {key!r}")
         try:
             expected = parse(raw)
@@ -404,16 +441,16 @@ def parse_time(text):
 
 
 def assessed_outcomes(records, superseded):
-    """Map target ID -> distinct outcomes of active v0.2 assessing findings."""
+    """Map target ID -> distinct (outcome, basis) pairs of active assessing findings."""
     judged = {}
     for record in records:
-        if (record.get("format_version") != "0.2" or record.get("kind") != "finding"
+        if (record.get("format_version") not in ("0.2", "0.3") or record.get("kind") != "finding"
                 or record.get("outcome") not in ("positive", "negative", "mixed", "inconclusive")
                 or record["id"] in superseded):
             continue
         for link in record.get("links", []):
             if link.get("relation") == "assesses":
-                judged.setdefault(link["target"], set()).add(record["outcome"])
+                judged.setdefault(link["target"], set()).add((record["outcome"], record.get("outcome_basis", "criterion")))
     return judged
 
 
@@ -427,8 +464,10 @@ def judgments_for(record, judged):
 def table_line(record, judged):
     # Do not conflate a direct outcome with an independent finding, including conflicts.
     state = record.get("status", "-")
-    own = record.get("outcome", "-")
-    assessed = ",".join(sorted(judgments_for(record, judged))) or "-"
+    def outcome_label(outcome, basis):
+        return outcome + ("(reported)" if basis == "reported" else "")
+    own = outcome_label(record["outcome"], record.get("outcome_basis", "criterion")) if "outcome" in record else "-"
+    assessed = ",".join(sorted(outcome_label(*pair) for pair in judgments_for(record, judged))) or "-"
     when = str(record.get("created_at", ""))[:10]
     # One bounded line per record; remove control/format characters and normalize whitespace.
     title = "".join(" " if ch.isspace() else ch for ch in str(record.get("title", ""))
@@ -439,14 +478,30 @@ def table_line(record, judged):
     return f"{when}  {record['kind']:<10} {state:<9} own={own} assessed={assessed}  {record['id']}  {title}"
 
 
+def search_values(value):
+    """Yield decoded scalar values, never JSON property names."""
+    if isinstance(value, dict):
+        for child in value.values():
+            yield from search_values(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from search_values(child)
+    elif isinstance(value, str):
+        yield value
+    else:
+        yield dump(value)
+
+
 def _search(root, manifest, query=(), *, kind=None, status=None, outcome=None, tag=None, where=None, since=None,
-            current=False, assessed=False, fields=None, need_judged=False):
+            current=False, assessed=False, fields=None, need_judged=False, outcome_basis=None, include_keys=False):
     """Yield (record, judged) for matching records, streaming the shards."""
     terms = [part.casefold() for term in query for part in term.split()]
     conditions = parse_where(where)
     since = parse_time(since) if since else None
+    if outcome_basis is not None and outcome_basis not in OUTCOME_BASES:
+        raise ValueError("Invalid outcome basis")
     for field in fields or ():
-        if not all(field.split(".")):
+        if not field.startswith("/") and not all(field.split(".")):
             raise ValueError(f"Invalid field path: {field!r}")
     # Stream JSONL instead of materializing every record. Keep only relation-derived IDs/outcomes.
     needs_assessments = assessed or need_judged
@@ -463,28 +518,34 @@ def _search(root, manifest, query=(), *, kind=None, status=None, outcome=None, t
             continue
         if (kind is not None and record.get("kind") != kind) or (status is not None and record.get("status") != status):
             continue
-        if outcome is not None and record.get("outcome") != outcome and not (
-                assessed and outcome in judgments_for(record, judged)):
-            continue
+        if outcome is not None or outcome_basis is not None:
+            pairs = set(judgments_for(record, judged)) if assessed else set()
+            if "outcome" in record:
+                pairs.add((record["outcome"], record.get("outcome_basis", "criterion")))
+            if not any((outcome is None or result == outcome) and
+                       (outcome_basis is None or basis == outcome_basis) for result, basis in pairs):
+                continue
         if tag and tag.casefold() not in [t.casefold() for t in record.get("tags", [])]:
             continue
         if terms:
-            if fields:
-                parts = [get_path(record, f) for f in fields]
+            parts = [get_path(record, f) for f in fields] if fields else [record]
+            if include_keys:
                 searchable = " ".join(dump(v) for v in parts if v is not MISSING).casefold()
             else:
-                searchable = dump(record).casefold()
+                searchable = " ".join(text for v in parts if v is not MISSING
+                                      for text in search_values(v)).casefold()
             if not all(term in searchable for term in terms):
                 continue
         yield record, judged
 
 
 def search_records(root, query=(), *, kind=None, status=None, outcome=None, tag=None, where=None, since=None,
-                   current=False, assessed=False, fields=None, limit=20):
+                   current=False, assessed=False, fields=None, limit=20, outcome_basis=None, include_keys=False):
     """Return matching records as a list (supported Python entry point; same semantics as the CLI search).
 
     query: terms (case-insensitive AND substring). fields: optional dotted paths (e.g. ["title", "summary"]) that
-    restrict where terms must occur; default is the whole record. where: ["key.path=value", ...].
+    restrict where terms must occur; default is all scalar values (include_keys=True restores legacy key search).
+    JSON Pointer selects exact keys/array positions. where: ["key.path=value", ...].
     since: RFC 3339 string. Default limit=20, matching the CLI; limit=0 means unlimited.
     Records are returned unchanged. Use a stable snapshot for a consistent read.
     """
@@ -493,8 +554,9 @@ def search_records(root, query=(), *, kind=None, status=None, outcome=None, tag=
         raise ValueError("limit must be a nonnegative integer")
     for name, value, choices in (
         ("kind", kind, ("experiment", "run", "finding")),
-        ("status", status, ("planned", "completed", "failed", "aborted")),
-        ("outcome", outcome, ("positive", "negative", "mixed", "inconclusive")),
+        ("status", status, STATUSES),
+        ("outcome", outcome, OUTCOMES),
+        ("outcome_basis", outcome_basis, OUTCOME_BASES),
     ):
         if value is not None and value not in choices:
             raise ValueError(f"Invalid {name}: {value!r}")
@@ -517,7 +579,8 @@ def search_records(root, query=(), *, kind=None, status=None, outcome=None, tag=
         raise ValueError("tag must be a string")
     out = []
     for record, _ in _search(root, load_manifest(root), query, kind=kind, status=status, outcome=outcome, tag=tag,
-                             where=where, since=since, current=current, assessed=assessed, fields=fields):
+                             where=where, since=since, current=current, assessed=assessed, fields=fields,
+                             outcome_basis=outcome_basis, include_keys=include_keys):
         out.append(record)
         if limit and len(out) >= limit:
             break
@@ -530,7 +593,8 @@ def search(args):
     for record, judged in _search(args.root, manifest, args.query, kind=args.kind, status=args.status,
                                   outcome=args.outcome, tag=args.tag, where=args.where, since=args.since,
                                   current=args.current, assessed=args.assessed, fields=args.fields,
-                                  need_judged=args.format == "table"):
+                                  need_judged=args.format == "table", outcome_basis=args.outcome_basis,
+                                  include_keys=args.include_keys):
         print(table_line(record, judged) if args.format == "table" else dump(record))
         count += 1
         if args.limit and count >= args.limit:
@@ -555,8 +619,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     command = sub.add_parser("init", help="Initialize a new local record directory")
     command.add_argument("--title", required=True)
-    command.add_argument("--format-version", choices=VERSIONS, default="0.2",
-                         help="Format version for the manifest and new records (default: 0.2 draft)")
+    command.add_argument("--format-version", choices=VERSIONS, default=LATEST_VERSION,
+                         help="Format version for the manifest and new records (default: latest draft)")
     git_options = command.add_mutually_exclusive_group()
     git_options.add_argument("--no-git-files", dest="git_files", action="store_false",
                              help="Do not write Git helper files")
@@ -568,26 +632,29 @@ def main(argv=None):
     command.add_argument("--shard", help="Existing shard listed in the manifest (default: first entry of record_files)")
     command.add_argument("--if-absent", action="store_true", help="Idempotent retry using an explicit stable ID; reject conflicting content")
     command.set_defaults(func=append)
-    command = sub.add_parser("upgrade", help="Explicitly upgrade the manifest to 0.2 without rewriting records")
+    command = sub.add_parser("upgrade", help="Explicitly upgrade the manifest without rewriting records")
+    command.add_argument("--to", choices=VERSIONS, default=LATEST_VERSION, help="Target manifest version (default: latest)")
     command.set_defaults(func=upgrade)
     command = sub.add_parser("validate", help="Check structural validity and local IDs")
     command.set_defaults(func=validate)
     command = sub.add_parser("search", help="Local case-insensitive AND substring search; JSONL output")
     command.add_argument("query", nargs="*")
     command.add_argument("--kind", choices=("experiment", "run", "finding"))
-    command.add_argument("--status", choices=("planned", "completed", "failed", "aborted"))
-    command.add_argument("--outcome", choices=("positive", "negative", "mixed", "inconclusive"))
+    command.add_argument("--status", choices=STATUSES)
+    command.add_argument("--outcome", choices=OUTCOMES)
+    command.add_argument("--outcome-basis", choices=OUTCOME_BASES, help="Filter criterion-based vs source-reported verdicts")
+    command.add_argument("--include-keys", action="store_true", help="Legacy term search over serialized JSON including keys")
     command.add_argument("--tag")
     command.add_argument("--limit", type=int, default=20, help="0 means unlimited")
     command.add_argument("--where", action="append", metavar="KEY.PATH=VALUE",
                          help="Field condition, e.g. parameters.seed=42 or tags=baseline (repeatable; AND)")
     command.add_argument("--since", metavar="DATETIME", help="Only records created at or after this RFC 3339 time")
     command.add_argument("--current", action="store_true",
-                         help="Hide records that another record supersedes")
+                         help="Hide records superseded or revised by another record")
     command.add_argument("--assessed", action="store_true",
-                         help="With --outcome, also match experiments/runs judged so by a non-superseded assessing finding (v0.2)")
+                         help="Include outcomes of active assessing findings for completed experiments/runs")
     command.add_argument("--in", dest="fields", action="append", metavar="KEY.PATH",
-                         help="Match query terms only in this field (repeatable, e.g. --in title --in summary)")
+                         help="Match terms in a dotted path or JSON Pointer (repeatable)")
     command.add_argument("--format", choices=("jsonl", "table"), default="jsonl",
                          help="jsonl (default) or table (date, kind, status, own and assessed outcomes, ID, bounded title)")
     command.set_defaults(func=search)

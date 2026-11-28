@@ -60,6 +60,8 @@ The plugin stores records locally and does not push, publish, enable indexing or
 
 Refresh the marketplace and update the installed plugin using Claude Code's plugin management interface. Restart or reload Claude Code as required by your version.
 
+Claude Code caches an installed plugin by the `version` in `.claude-plugin/plugin.json`. Maintainers: bump that version in every change that alters a shipped file (skills, hooks, `scripts/`, `tools/records.py`, `schema/`); otherwise `claude plugin update` reports the plugin as already up to date and keeps the old cached copy, and users do not receive the change.
+
 New projects use v0.3 by default. Existing v0.1 and v0.2 projects continue to work without migration. To opt into v0.3, run the bundled launcher with `upgrade` (or use `python tools/records.py --root /path/to/experiment-records upgrade` from a checkout). The command validates existing records and changes only the manifest version. The agent must not upgrade an existing project without permission.
 
 ## Project-specific automation

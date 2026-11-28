@@ -4,6 +4,7 @@
 
 Record format unchanged (v0.3 draft). See [proposal 0005](docs/proposals/0005-corrections-at-scale.md).
 
+- Plugin version 0.3.1, so `claude plugin update` delivers `resolve`, `stale` and `amend` (the cache is keyed by plugin version; 0.3.0 installs kept the earlier CLI).
 - `resolve_current()` / `resolve`: follow supersedes/revises to the current record(s); branches are reported, not merged.
 - `stale_links()` / `stale`: links from current records to replaced targets, for review.
 - `amend_record()` / `amend`: complete replacement records with only the stated changes (repeatable with a stable id).

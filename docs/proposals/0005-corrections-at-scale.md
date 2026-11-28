@@ -72,7 +72,7 @@ batch append or an ID index can wait for a real need. No change is proposed.
 1. **`resolve_current(root, id)` and `resolve <id>`.** These follow `supersedes`/`revises` forward and return the
    current ID(s).
    - Branches return several IDs.
-   - Cycles stop.
+   - Traversal stops at cycles. If no current endpoint is reachable, the API returns an empty list and the CLI reports an error.
    - Unknown or external IDs resolve to themselves.
 2. **`stale_links(root)` and `stale`.** These list links from current records to replaced targets, together with
    their current replacement(s). Replacement links themselves are excluded. A stale link is reported for review; it

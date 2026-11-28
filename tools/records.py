@@ -326,7 +326,8 @@ def resolve_current(root, record_id, *, records=None):
     """Follow supersedes/revises links forward from record_id; return the sorted IDs that are current.
 
     Supported Python entry point. An unreplaced record resolves to itself. Several IDs mean the record was
-    replaced along independent branches (e.g. two corrections); readers must not pick one silently. Cycles stop.
+    replaced along independent branches (e.g. two corrections); readers must not pick one silently.
+    An empty list means no current endpoint can be reached, for example in a closed cycle.
     The record_id need not exist locally (links may point outside the project)."""
     if records is None:
         records = load_records(root)
@@ -342,7 +343,7 @@ def resolve_current(root, record_id, *, records=None):
             todo.extend(nxt)
         else:
             current.add(rid)
-    return sorted(current) or [record_id]
+    return sorted(current)
 
 
 def stale_links(root, *, records=None):
@@ -429,7 +430,10 @@ def amend_record(root, target_id, *, set_fields=None, unset=(), relation="supers
     link = {"relation": relation, "target": target_id}
     if note:
         link["note"] = note
-    value["links"] = [l for l in value.get("links", []) if l.get("target") != target_id
+    links = value.get("links", [])
+    if not isinstance(links, list) or any(not isinstance(link, dict) for link in links):
+        raise ValueError("links must be an array of objects")
+    value["links"] = [l for l in links if l.get("target") != target_id
                       or l.get("relation") not in REPLACEMENT_RELATIONS] + [link]
     if id is not None:
         value["id"] = id
@@ -437,14 +441,18 @@ def amend_record(root, target_id, *, set_fields=None, unset=(), relation="supers
 
 
 def resolve(args):
-    for rid in resolve_current(args.root, args.id):
+    current = resolve_current(args.root, args.id)
+    if not current:
+        raise ValueError(f"No current replacement can be reached for {args.id}")
+    for rid in current:
         print(rid)
 
 
 def stale(args):
     rows = stale_links(args.root)
     for row in rows:
-        print(f"{row['record']}  {row['relation']:<13} {row['target']} -> {','.join(row['current'])}  "
+        current = ",".join(row["current"]) or "(no current endpoint)"
+        print(f"{row['record']}  {row['relation']:<13} {row['target']} -> {current}  "
               f"{' '.join(str(row['title']).split())[:80]}")
     if not rows:
         print("No links to replaced records")

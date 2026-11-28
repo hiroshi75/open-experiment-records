@@ -78,6 +78,28 @@ class TestCorrections(unittest.TestCase):
         unknown = str(uuid.uuid4())
         self.assertEqual(records.resolve_current(self.root, unknown), [unknown])
 
+    def test_closed_replacement_cycle_has_no_current_endpoint(self):
+        other = str(uuid.uuid4())
+        first = records.amend_record(self.root, self.j1, set_fields={
+            "links": [{"relation": "assesses", "target": self.exp},
+                      {"relation": "supersedes", "target": other}],
+        })
+        records.amend_record(self.root, first, id=other, set_fields={
+            "links": [{"relation": "assesses", "target": self.exp}],
+        })
+        self.assertEqual(records.resolve_current(self.root, first), [])
+        self.assertEqual(records.stale_links(self.root)[0]["current"], [])
+        result = cli(self.root, "resolve", first)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("No current replacement", result.stderr)
+        self.assertIn("(no current endpoint)", cli(self.root, "stale").stdout)
+
+    def test_amend_reports_invalid_links(self):
+        result = cli(self.root, "amend", self.run, "--set", "links=[null]")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.strip(), "error: links must be an array of objects")
+        self.assertEqual(records.resolve_current(self.root, self.run), [self.run])
+
     def test_format_table_matches_cli(self):
         rows = records.search_records(self.root, kind="experiment")
         lines = records.format_table(self.root, rows)

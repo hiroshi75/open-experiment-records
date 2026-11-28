@@ -15,6 +15,7 @@ if [[ $has_root -eq 0 ]]; then
   d="$PWD"
   while [[ "$d" != "/" ]]; do
     if [[ -f "$d/experiment-records/manifest.json" ]]; then args=(--root "$d/experiment-records" "${args[@]}"); break; fi
+    if [[ -e "$d/.git" ]]; then args=(--root "$d/experiment-records" "${args[@]}"); break; fi
     d="$(dirname "$d")"
   done
 fi

@@ -5,6 +5,7 @@ Also importable: append_record(root, record, shard=None, if_absent=False) and lo
 import argparse
 import contextlib
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -175,16 +176,50 @@ def init(args):
         json.dump(manifest, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
     print(path)
+    if args.git_files:
+        names = [".gitignore"]
+        if args.git_union_merge:
+            names.append(".gitattributes")
+        for name in names:
+            target = root / name
+            try:
+                with target.open("x", encoding="utf-8") as handle:
+                    handle.write(GIT_FILES[name])
+            except FileExistsError:
+                continue
+            print(target)
+
+
+# Written by init (never overwritten). Shards are append-only JSONL, so a union merge keeps the records appended
+# on both sides of a branch; run validate after merging (an identical record appended on both sides is reported).
+GIT_FILES = {
+    ".gitignore": "# Open Experiment Records: advisory lock file used by the CLI (not a record)\n.oer.lock\n",
+    ".gitattributes": "# Open Experiment Records: shards are append-only; keep lines appended on both sides of a merge.\n"
+                      "# Run `validate` after merging.\nrecords/**/*.jsonl merge=union\n",
+}
+
+
+def record_digest(record):
+    canonical = json.dumps(record, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).digest()
+
+
+def checked_records(root, manifest):
+    seen = {}
+    for record in iter_records(root, manifest, validate=True):
+        rid = record["id"]
+        digest = record_digest(record)
+        if rid in seen:
+            reason = "identical content; keep one unchanged copy" if seen[rid] == digest else "conflicting content; investigate"
+            raise ValueError(f"Duplicate record ID: {rid} ({reason})")
+        seen[rid] = digest
+        yield record
 
 
 def validate(args):
     manifest = load_manifest(args.root)
-    ids = set()
-    for record in iter_records(args.root, manifest, validate=True):
-        if record["id"] in ids:
-            raise ValueError(f"Duplicate record ID: {record['id']}")
-        ids.add(record["id"])
-    print(f"Valid: {len(ids)} records in {len(manifest['record_files'])} shard(s)")
+    count = sum(1 for _ in checked_records(args.root, manifest))
+    print(f"Valid: {count} records in {len(manifest['record_files'])} shard(s)")
 
 
 def append_record(root, record, *, shard=None, if_absent=False):
@@ -246,13 +281,7 @@ def load_records(root, *, current=False, validate=False):
     """
     root = Path(root)
     manifest = load_manifest(root)
-    records = list(iter_records(root, manifest, validate=validate))
-    if validate:
-        ids = set()
-        for record in records:
-            if record["id"] in ids:
-                raise ValueError(f"Duplicate record ID: {record['id']}")
-            ids.add(record["id"])
+    records = list(checked_records(root, manifest) if validate else iter_records(root, manifest))
     if current:
         superseded = superseded_ids(records)
         records = [record for record in records if record["id"] not in superseded]
@@ -275,11 +304,8 @@ def upgrade(args):
     """Explicitly upgrade the manifest; preserve every existing record and its ID."""
     with locked(args.root):
         manifest = load_manifest(args.root)
-        ids = set()
-        for record in iter_records(args.root, manifest, validate=True):
-            if record["id"] in ids:
-                raise ValueError(f"Duplicate record ID: {record['id']}")
-            ids.add(record["id"])
+        for _ in checked_records(args.root, manifest):
+            pass
         if manifest["format_version"] == "0.2":
             print("Manifest already at 0.2")
             return
@@ -307,12 +333,25 @@ MISSING = object()
 
 
 def get_path(record, dotted):
-    value = record
-    for part in dotted.split("."):
-        if not isinstance(value, dict) or part not in value:
-            return MISSING
-        value = value[part]
-    return value
+    """Shortest fully resolving split first, with bounded backtracking."""
+    parts = dotted.split(".")
+    if len(parts) > 64 or len(dotted) > 4096 or not all(parts):
+        raise ValueError("Invalid or excessively long field path")
+    stack = [(record, 0)]
+    steps = 0
+    while stack:
+        value, start = stack.pop()
+        steps += 1
+        if steps > 4096:
+            raise ValueError("Field path has too many ambiguous resolutions")
+        if start == len(parts):
+            return value
+        if isinstance(value, dict):
+            for end in range(len(parts), start, -1):
+                key = ".".join(parts[start:end])
+                if key in value:
+                    stack.append((value[key], end))
+    return MISSING
 
 
 def parse_where(items):
@@ -518,10 +557,15 @@ def main(argv=None):
     command.add_argument("--title", required=True)
     command.add_argument("--format-version", choices=VERSIONS, default="0.2",
                          help="Format version for the manifest and new records (default: 0.2 draft)")
+    git_options = command.add_mutually_exclusive_group()
+    git_options.add_argument("--no-git-files", dest="git_files", action="store_false",
+                             help="Do not write Git helper files")
+    git_options.add_argument("--git-union-merge", action="store_true",
+                             help="Opt into union merge of append-only shards; review and validate each merge")
     command.set_defaults(func=init)
     command = sub.add_parser("append", help="Append a record from JSON file or stdin (-)")
     command.add_argument("file")
-    command.add_argument("--shard", help="Existing shard listed in the manifest")
+    command.add_argument("--shard", help="Existing shard listed in the manifest (default: first entry of record_files)")
     command.add_argument("--if-absent", action="store_true", help="Idempotent retry using an explicit stable ID; reject conflicting content")
     command.set_defaults(func=append)
     command = sub.add_parser("upgrade", help="Explicitly upgrade the manifest to 0.2 without rewriting records")

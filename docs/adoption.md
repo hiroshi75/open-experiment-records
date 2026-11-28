@@ -52,6 +52,14 @@ hits = oer.search_records(root, "temperature", fields=["title", "summary"], limi
 generated fields and returns the ID; with `if_absent=True` an identical retry is a no-op and conflicting content is an
 error. The input dictionary is not modified. `append_record`, `load_records` and `search_records` are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package). `search_records()` returns unchanged records as a list, defaults to 20 matches just like the CLI, and accepts `limit=0` for unlimited results. It validates filter arguments, not the scientific claims. Use an explicit limit for agent context.
 
+## Branches, worktrees and the default shard
+
+- Append writes to the first entry of record_files unless --shard is given.
+- Init creates a record-root .gitignore for the lock without overwriting existing files. Opt into --git-union-merge to also create .gitattributes with records/**/*.jsonl merge=union. Prefer separate shards for independent worktrees. Union merge can silently combine incompatible edits; use it only on append-only shards.
+- Review the merge diff and run validate after every merge. Verify expected IDs are retained. Identical duplicate records can be deduplicated; conflicting content requires investigation.
+- The lock coordinates writers in one checkout, not different worktrees. Use unique IDs, coordinate manifest edits and pass --root explicitly.
+- --where and --in resolve dotted keys such as extensions.org.example.ml.seed. Shorter splits have precedence when both fully resolve. Lookup does not automatically traverse arrays.
+
 ## For agent developers
 
 Distribute the portable skill or equivalent instructions. Record important attempts consistently, including unsuccessful ones. Integrate with the existing execution loop rather than relying on a human to fill a form. Avoid high-volume low-value logs.

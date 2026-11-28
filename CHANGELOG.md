@@ -9,6 +9,11 @@ from a second adoption. These are not part of the format yet.
 - Field-scoped term search: `search --in KEY.PATH` (repeatable).
 - Plugin docs: how to enable the plugin in each project.
 
+- Dotted namespace keys work in scoped and structured search.
+- Duplicate-ID diagnostics distinguish identical and conflicting records using content digests.
+- Optional union merge, lock-file ignores and checkout-boundary-aware launcher discovery.
+- Directory/commit evidence clarified; proposal 0003 records other candidates.
+
 ## v0.2.1 reference tools and plugin
 
 The record format remains v0.2 (v0.1 is still supported).

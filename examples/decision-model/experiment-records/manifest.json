@@ -1,0 +1,9 @@
+{
+  "format_version": "0.1",
+  "project_id": "89b860d0-9c26-48b0-aec9-d5f0a106b0aa",
+  "title": "Synthetic decision-model example",
+  "record_files": [
+    "records/0001.jsonl"
+  ],
+  "indexing": "none"
+}

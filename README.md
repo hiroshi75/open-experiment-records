@@ -2,10 +2,84 @@
 
 **Record what you tried. Reuse what you learned.**
 
-Open Experiment Records is a lightweight, open format for recording computational experiments, including failed attempts and negative results, in your own project. It is designed for both humans and AI research agents.
+A lightweight, local-first, open format for computational experiment records, designed for humans and AI agents.
 
-The immediate goal is personal research memory, not a global search platform. Your records belong to you and can remain entirely local. The long-term possibility is interoperable discovery across independent repositories.
+When an agent runs hundreds of experiments, the important question is not only *what worked?* It is also *what did we already try, why did it fail, and what should we do differently next time?* These answers often disappear into terminal logs, chat histories and isolated tracking tools.
 
-> Status: v0.1 draft. The specification may change as real projects adopt it.
+Open Experiment Records provides a simple, portable way to keep them with your own project. It works without an account, a server, a vector database, or a particular AI provider.
 
-The initial specification, examples, validation tools and agent skill are being introduced in this repository.
+> **Status:** v0.1 draft. Feedback and real-world adoption will guide the specification.
+
+## Why use it?
+
+- Give your next agent session a searchable memory of previous attempts.
+- Record negative results, implementation failures, abandoned runs and uncertainty without mixing them up.
+- Preserve concise conclusions with links back to the evidence.
+- Avoid repeating expensive experiments merely because an agent lost context.
+- Keep your records under your control, in Git or any ordinary storage.
+
+## Quick start
+
+The format is just JSON and JSON Lines. No software is required to write compatible records. The optional reference CLI uses Python 3.10+ and JSON Schema validation.
+
+```sh
+git clone https://github.com/hiroshi75/open-experiment-records.git
+cd open-experiment-records
+python -m pip install -r requirements.txt
+
+# Explore the included synthetic example.
+python tools/records.py --root examples/decision-model/experiment-records validate
+python tools/records.py --root examples/decision-model/experiment-records search contrastive --outcome negative
+python tools/records.py --root examples/decision-model/experiment-records search --status failed
+```
+
+Use the CLI from your own research project (replace /path/to/open-experiment-records with the cloned location):
+
+```sh
+python /path/to/open-experiment-records/tools/records.py init --title "My research"
+python /path/to/open-experiment-records/tools/records.py append - <<'JSON'
+{"kind":"experiment","title":"Test a new objective","status":"completed","outcome":"negative","summary":"The new objective reduced held-out accuracy relative to the baseline.","tags":["training"]}
+JSON
+python /path/to/open-experiment-records/tools/records.py search objective
+python /path/to/open-experiment-records/tools/records.py validate
+```
+
+The append command generates the record ID, project ID, version and timestamp if absent. It prints the saved ID. You can also write the files directly with any language.
+
+## A small format, not a new tracking service
+
+```text
+my-project/
+  experiment-records/
+    manifest.json
+    records/
+      0001.jsonl
+  src/
+  ... your existing tools and artifacts ...
+```
+
+Each JSONL line is a self-contained record. Start with a single **experiment** record; add **run** records for individual executions and **finding** records for evidence-backed conclusions only when they help. Store large artifacts where they already live and reference them instead of duplicating them.
+
+See [the specification](SPECIFICATION.md), [JSON Schemas](schema/), and [the synthetic example](examples/decision-model/).
+
+### Use it with an AI agent
+
+Give your agent the [portable skill](skills/open-experiment-records/SKILL.md), or copy the skill directory into the location supported by your agent. The skill instructs the agent to look up previous attempts before expensive work, record meaningful successes and failures, and connect conclusions to evidence. It never authorizes an external upload.
+
+### Adoption and interoperability
+
+Use the convention in any private or public repository. If you choose to share your records, consider the GitHub topic **open-experiment-records**, set an explicit metadata license and opt into public indexing in the manifest. No central registration is required. The records' licenses and permissions remain independent of this project's license.
+
+See [contributing](CONTRIBUTING.md) and [adoption guidance](docs/adoption.md). Please open an issue with examples of real usage and schema limitations.
+
+## Future possibility: a web of experiments
+
+If independent projects adopt a common format, anyone could build a crawler, searchable index, or research graph over explicitly published records. The raw artifacts could stay where their owners host them. This is a possible ecosystem outcome, **not a prerequisite, not a hosted service, and not a promise to index every record**. See [future discovery](docs/future-discovery.md).
+
+## What this does not replace
+
+MLflow, DVC, notebooks, existing databases, artifact stores and research provenance standards remain useful. This format is a thin semantic layer over them. RO-Crate and W3C PROV are relevant interoperability targets; compatibility is not yet implemented or claimed.
+
+## License
+
+MIT for this repository's specification, examples and reference implementation. Adopting the format does not license or publish your experimental data.

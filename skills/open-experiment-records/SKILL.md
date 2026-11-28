@@ -1,0 +1,30 @@
+---
+name: open-experiment-records
+description: Record and reuse computational experiment history, including negative results, failed runs and evidence-backed findings, using local Open Experiment Records JSONL files. Use before and after meaningful experimental work.
+---
+
+# Open Experiment Records
+
+Use the user's existing experiment-records directory if present. Otherwise ask or obtain permission before adding one to a project. Keep records local unless the user explicitly authorizes publishing them.
+
+## Before experiments
+
+1. Read the manifest, then search the relevant JSONL shards for prior attempts, failures, hypotheses and findings. The optional reference CLI supports search, show and validate. If unavailable, use ordinary local JSON tools.
+2. Identify comparable prior conditions, but do not assume similar text or matching metric names makes experiments comparable.
+3. Use previous evidence to avoid unnecessary repetition; explain intentional replication or changed conditions.
+4. Form a concrete question or success criterion when possible.
+
+## After experiments
+
+1. Record meaningful attempts, not every terminal command or internal thought.
+2. Create a self-contained experiment record. Add a run record linked with run_of only when individual execution details matter. Record concise metrics, conditions and limitations. Prefer real, measured values and immutable artifact references; never invent missing values, evidence or claims.
+3. Distinguish completed negative outcomes from failed executions and aborted attempts. Omit outcome unless the intended test completed and a criterion was assessed.
+4. When synthesizing a finding, link to supporting records or evidence and report uncertainty, scope and contradictory observations.
+5. Validate against the schemas and ensure the project ID matches. Use a UUID for each new record. Do not overwrite or silently change a published ID; create a correction with supersedes.
+6. If the CLI is installed, use append to populate generated fields. Otherwise use the schema and manifest directly. Use a separate shard for independent writers and coordinate manifest updates.
+
+## Privacy
+
+Never publish, push, enable public indexing, grant a data license or send records to a third party merely because this skill is installed. Review secrets, confidential data and artifact permissions. Keep raw data and long logs in appropriate existing storage. If recording a failure would disclose restricted data, omit sensitive details or keep the record private.
+
+The format is research memory, not a substitute for scientific judgment or permission checks.

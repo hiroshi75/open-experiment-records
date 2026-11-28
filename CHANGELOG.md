@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Record format unchanged (v0.3 draft). See [proposal 0005](docs/proposals/0005-corrections-at-scale.md).
+
+- `resolve_current()` / `resolve`: follow supersedes/revises to the current record(s); branches are reported, not merged.
+- `stale_links()` / `stale`: links from current records to replaced targets, for review.
+- `amend_record()` / `amend`: complete replacement records with only the stated changes (repeatable with a stable id).
+- `format_table()`: supported equivalent of `search --format table`.
+
 ## v0.3 draft
 
 - Add pause/resume and evidence-driven revision, metric labels, evidence fragments, source capture/import provenance, independently precise or date-only activity times, and source-reported outcomes.

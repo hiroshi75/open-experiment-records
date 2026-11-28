@@ -64,7 +64,7 @@ For local reuse, the CLI supports `search --where parameters.seed=42`, `--since`
 
 ### Reuse records from code and search efficiently
 
-Python trainers, evaluation harnesses and job queues can call the supported `append_record()`, `load_records()` and `search_records()` functions without launching a subprocess. See [Recording from Python](docs/adoption.md#recording-from-python).
+Python trainers, evaluation harnesses and job queues can call the supported `append_record()`, `load_records()`, `search_records()`, `format_table()`, `resolve_current()`, `stale_links()` and `amend_record()` functions without launching a subprocess. See [Recording from Python](docs/adoption.md#recording-from-python).
 
 ```sh
 python tools/records.py --root examples/assessment/experiment-records search --current --format table

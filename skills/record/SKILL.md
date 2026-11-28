@@ -19,7 +19,7 @@ Rules (Open Experiment Records):
   (agent, model, code_commit, …) when known. Never include secrets, credentials or private data.
 - In 0.2, link a baseline with `compares_with` and a plan with `executes` when applicable. For late outcome judgments, use a finding with `assesses` and supporting evidence, not a replacement execution record.
 - In 0.3, use resumes for continuation after a pause, revises for a changed judgment, metric labels for dimensions, evidence fragment for a part of an artifact, and provenance.capture/import for retrospective records. Do not invent timestamps; date-only values are supported. A source-reported scientific verdict requires outcome_basis=reported and direct evidence.
-- Corrections are new records with a `supersedes` link; never edit existing lines. For deterministic imports, use a stable UUID and `append --if-absent -`.
+- Corrections are new records with a `supersedes` link (`revises` in 0.3 when new evidence changed a judgment); never edit existing lines. `"${CLAUDE_PLUGIN_ROOT}/scripts/oer" amend <id> --set path=value [--relation revises] --note "why"` writes the complete replacement for you. Afterwards run `… stale` and amend findings that should cite the current record. For deterministic imports, use a stable UUID and `append --if-absent -`.
 
 Steps:
 1. Write the JSON object (omit `id`, `project_id`, `format_version`, `created_at`; the CLI fills them) and append it:

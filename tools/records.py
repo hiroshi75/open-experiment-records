@@ -312,6 +312,150 @@ def superseded_ids(records):
             if link.get("relation") in REPLACEMENT_RELATIONS}
 
 
+def replacements(records):
+    """Map replaced record ID -> sorted list of (replacing ID, relation) from supersedes/revises links."""
+    out = {}
+    for record in records:
+        for link in record.get("links", []):
+            if link.get("relation") in REPLACEMENT_RELATIONS:
+                out.setdefault(link["target"], set()).add((record["id"], link["relation"]))
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def resolve_current(root, record_id, *, records=None):
+    """Follow supersedes/revises links forward from record_id; return the sorted IDs that are current.
+
+    Supported Python entry point. An unreplaced record resolves to itself. Several IDs mean the record was
+    replaced along independent branches (e.g. two corrections); readers must not pick one silently. Cycles stop.
+    The record_id need not exist locally (links may point outside the project)."""
+    if records is None:
+        records = load_records(root)
+    repl = replacements(records)
+    current, seen, todo = set(), set(), [record_id]
+    while todo:
+        rid = todo.pop()
+        if rid in seen:
+            continue
+        seen.add(rid)
+        nxt = [r for r, _ in repl.get(rid, [])]
+        if nxt:
+            todo.extend(nxt)
+        else:
+            current.add(rid)
+    return sorted(current) or [record_id]
+
+
+def stale_links(root, *, records=None):
+    """Links from current records to records that have since been superseded or revised.
+
+    Supported Python entry point. Returns dicts with record, title, relation, target and current (the IDs the
+    target resolves to). Replacement links themselves are not reported. A stale link is not an error: the target
+    stays valid history. Review whether the linking record should be amended to cite the current statement."""
+    if records is None:
+        records = load_records(root)
+    repl = replacements(records)
+    out = []
+    for record in records:
+        if record["id"] in repl:
+            continue
+        for link in record.get("links", []):
+            if link.get("relation") in REPLACEMENT_RELATIONS or link["target"] not in repl:
+                continue
+            out.append({"record": record["id"], "title": record.get("title", ""), "relation": link["relation"],
+                        "target": link["target"],
+                        "current": resolve_current(root, link["target"], records=records)})
+    return out
+
+
+def format_table(root, records, *, all_records=None):
+    """Return the compact one-line table for records (supported Python entry point; same as search --format table).
+
+    Assessed outcomes come from non-replaced assessing findings in the whole project (all_records, default: load)."""
+    if all_records is None:
+        all_records = load_records(root)
+    judged = assessed_outcomes(all_records, superseded_ids(all_records))
+    return [table_line(record, judged) for record in records]
+
+
+def _set_path(obj, dotted, value):
+    parts = dotted.split(".")
+    if not all(parts):
+        raise ValueError(f"Invalid field path: {dotted!r}")
+    for part in parts[:-1]:
+        if not isinstance(obj.get(part, {}), dict):
+            raise ValueError(f"Cannot set {dotted!r}: {part!r} is not an object")
+        obj = obj.setdefault(part, {})
+    obj[parts[-1]] = value
+
+
+def _unset_path(obj, dotted):
+    parts = dotted.split(".")
+    for part in parts[:-1]:
+        obj = obj.get(part)
+        if not isinstance(obj, dict):
+            raise ValueError(f"Cannot unset {dotted!r}: path does not exist")
+    if parts[-1] not in obj:
+        raise ValueError(f"Cannot unset {dotted!r}: path does not exist")
+    del obj[parts[-1]]
+
+
+def amend_record(root, target_id, *, set_fields=None, unset=(), relation="supersedes", note=None, id=None,
+                 if_absent=False, shard=None):
+    """Append a full replacement of target_id with only the given changes; return its ID.
+
+    Supported Python entry point. Records stay immutable: the result is a new, complete record (readers need no
+    overlay logic) that links to the target with `supersedes` (correction) or `revises` (0.3+: new evidence or
+    conditions). Copied: every field except id, created_at, format_version (the manifest's is used) and
+    provenance.import (whose key identified the target). set_fields maps dotted paths to new values (a whole
+    list such as links is replaced as a unit); unset lists dotted paths to remove. Use a stable id with
+    if_absent=True for repeatable migrations."""
+    if relation not in REPLACEMENT_RELATIONS:
+        raise ValueError(f"relation must be one of {REPLACEMENT_RELATIONS}")
+    records = load_records(root)
+    target = next((r for r in records if r["id"] == target_id), None)
+    if target is None:
+        raise ValueError(f"Record not found: {target_id}")
+    value = json.loads(json.dumps(target))
+    for key in ("id", "created_at", "format_version"):
+        value.pop(key, None)
+    if isinstance(value.get("provenance"), dict):
+        value["provenance"].pop("import", None)
+        if not value["provenance"]:
+            del value["provenance"]
+    for path in unset:
+        _unset_path(value, path)
+    for path, new in (set_fields or {}).items():
+        _set_path(value, path, new)
+    link = {"relation": relation, "target": target_id}
+    if note:
+        link["note"] = note
+    value["links"] = [l for l in value.get("links", []) if l.get("target") != target_id
+                      or l.get("relation") not in REPLACEMENT_RELATIONS] + [link]
+    if id is not None:
+        value["id"] = id
+    return append_record(root, value, shard=shard, if_absent=if_absent)
+
+
+def resolve(args):
+    for rid in resolve_current(args.root, args.id):
+        print(rid)
+
+
+def stale(args):
+    rows = stale_links(args.root)
+    for row in rows:
+        print(f"{row['record']}  {row['relation']:<13} {row['target']} -> {','.join(row['current'])}  "
+              f"{' '.join(str(row['title']).split())[:80]}")
+    if not rows:
+        print("No links to replaced records")
+
+
+def amend(args):
+    sets = {key: value for key, value in parse_where(args.set)}
+    print(amend_record(args.root, args.target, set_fields=sets, unset=args.unset or (), relation=args.relation,
+                       note=args.note, id=args.id, if_absent=args.if_absent))
+
+
 def append(args):
     value = parse(sys.stdin.read()) if args.file == "-" else read_json(Path(args.file))
     if not isinstance(value, dict):
@@ -658,6 +802,22 @@ def main(argv=None):
     command.add_argument("--format", choices=("jsonl", "table"), default="jsonl",
                          help="jsonl (default) or table (date, kind, status, own and assessed outcomes, ID, bounded title)")
     command.set_defaults(func=search)
+    command = sub.add_parser("resolve", help="Print the current record ID(s) a record resolves to via supersedes/revises")
+    command.add_argument("id")
+    command.set_defaults(func=resolve)
+    command = sub.add_parser("stale", help="List links from current records to superseded or revised records")
+    command.set_defaults(func=stale)
+    command = sub.add_parser("amend", help="Append a full replacement of a record with only the given changes")
+    command.add_argument("target")
+    command.add_argument("--set", action="append", metavar="KEY.PATH=VALUE",
+                         help="New value (JSON, else string) for a dotted path; repeatable; lists are replaced whole")
+    command.add_argument("--unset", action="append", metavar="KEY.PATH", help="Remove a dotted path; repeatable")
+    command.add_argument("--relation", choices=REPLACEMENT_RELATIONS, default="supersedes",
+                         help="supersedes = correction (default); revises = new evidence or conditions (0.3+)")
+    command.add_argument("--note", help="Note on the replacement link (why)")
+    command.add_argument("--id", help="Explicit stable ID for the new record")
+    command.add_argument("--if-absent", action="store_true", help="With --id: idempotent retry")
+    command.set_defaults(func=amend)
     command = sub.add_parser("show", help="Print one record by UUID")
     command.add_argument("id")
     command.set_defaults(func=show)

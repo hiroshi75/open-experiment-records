@@ -8,7 +8,8 @@ When an agent runs hundreds of experiments, the important question is not only *
 
 Open Experiment Records provides a simple, portable way to keep them with your own project. It works without an account, a server, a vector database, or a particular AI provider.
 
-> **Status:** v0.1 draft. Feedback and real-world adoption will guide the specification.
+> **Status:** v0.1 draft. Feedback and real-world adoption will guide the specification. A v0.2 draft with additive
+> fixes from a real adoption is proposed in [docs/proposals/0001-v0.2-draft.md](docs/proposals/0001-v0.2-draft.md).
 
 ## Why use it?
 

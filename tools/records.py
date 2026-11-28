@@ -1,4 +1,7 @@
-"""Small local reference CLI for Open Experiment Records v0.1 and v0.2."""
+"""Small local reference CLI for Open Experiment Records v0.1 and v0.2.
+
+Also importable: append_record(root, record, shard=None, if_absent=False) and load_records(root, current=False).
+"""
 import argparse
 import contextlib
 import datetime as dt
@@ -183,27 +186,33 @@ def validate(args):
     print(f"Valid: {len(ids)} records in {len(manifest['record_files'])} shard(s)")
 
 
-def append(args):
-    value = parse(sys.stdin.read()) if args.file == "-" else read_json(Path(args.file))
-    if not isinstance(value, dict):
-        raise ValueError("Append expects a JSON object")
-    if args.if_absent and "id" not in value:
+def append_record(root, value, *, shard=None, if_absent=False):
+    """Validate and append one record under the project lock; return its ID.
+
+    Stable library entry point for tools that record automatically (trainers, CI, job queues).
+    Fills format_version, id, project_id and created_at when absent. With if_absent=True the record
+    must carry an explicit (stable) ID; an identical existing record is accepted without writing and
+    conflicting content is rejected.
+    """
+    root = Path(root)
+    value = dict(value)
+    if if_absent and "id" not in value:
         raise ValueError("--if-absent requires an explicit stable record id")
     supplied_time = "created_at" in value
     supplied_version = "format_version" in value
-    with locked(args.root):
-        manifest = load_manifest(args.root)
+    with locked(root):
+        manifest = load_manifest(root)
         value.setdefault("format_version", manifest["format_version"])
         value.setdefault("id", str(uuid.uuid4()))
         value.setdefault("project_id", manifest["project_id"])
         value.setdefault("created_at", dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
-        name = args.shard or manifest["record_files"][0]
+        name = shard or manifest["record_files"][0]
         if name not in manifest["record_files"]:
             raise ValueError("Shard must be listed in manifest.record_files")
-        path = shard_path(args.root, name)
-        for record in iter_records(args.root, manifest):
+        path = shard_path(root, name)
+        for record in iter_records(root, manifest):
             if record.get("id") == value["id"]:
-                if not args.if_absent:
+                if not if_absent:
                     raise ValueError(f"Duplicate record ID: {value['id']}")
                 if not supplied_time:
                     value["created_at"] = record["created_at"]
@@ -213,8 +222,7 @@ def append(args):
                 canonical = lambda obj: json.dumps(obj, sort_keys=True, ensure_ascii=False, allow_nan=False)
                 if canonical(record) != canonical(value):
                     raise ValueError(f"Conflicting content for record ID: {value['id']}")
-                print(value["id"])
-                return
+                return value["id"]
         check_record(value, manifest, "record")
         encoded = (dump(value) + "\n").encode("utf-8")
         with path.open("r+b") as handle:
@@ -224,7 +232,30 @@ def append(args):
                 if handle.read(1) != b"\n":
                     handle.write(b"\n")
             handle.write(encoded)
-    print(value["id"])
+    return value["id"]
+
+
+def load_records(root, *, current=False, validate=False):
+    """Return the project's records as a list (library entry point); current=True drops superseded targets."""
+    root = Path(root)
+    manifest = load_manifest(root)
+    records = list(iter_records(root, manifest, validate=validate))
+    if current:
+        superseded = superseded_ids(records)
+        records = [record for record in records if record["id"] not in superseded]
+    return records
+
+
+def superseded_ids(records):
+    return {link["target"] for record in records for link in record.get("links", [])
+            if link.get("relation") == "supersedes"}
+
+
+def append(args):
+    value = parse(sys.stdin.read()) if args.file == "-" else read_json(Path(args.file))
+    if not isinstance(value, dict):
+        raise ValueError("Append expects a JSON object")
+    print(append_record(args.root, value, shard=args.shard, if_absent=args.if_absent))
 
 
 def upgrade(args):
@@ -320,15 +351,42 @@ def parse_time(text):
     return value
 
 
+def assessed_outcomes(records, superseded):
+    """Map target ID -> outcomes given by non-superseded v0.2 findings that assess it."""
+    judged = {}
+    for record in records:
+        if record.get("kind") != "finding" or "outcome" not in record or record["id"] in superseded:
+            continue
+        for link in record.get("links", []):
+            if link.get("relation") == "assesses":
+                judged.setdefault(link["target"], set()).add(record["outcome"])
+    return judged
+
+
+def table_line(record, judged=None):
+    state = record.get("status", "")
+    outcome = record.get("outcome") or ",".join(sorted((judged or {}).get(record["id"], ())))
+    when = str(record.get("created_at", ""))[:10]
+    title = " ".join(str(record.get("title", "")).split())
+    return f"{when}  {record['kind']:<10} {state:<9} {outcome:<12} {record['id']}  {title}"
+
+
 def search(args):
     manifest = load_manifest(args.root)
     terms = [part.casefold() for term in args.query for part in term.split()]
     conditions = parse_where(args.where)
     since = parse_time(args.since) if args.since else None
-    # Ordinary queries stream once; --current streams twice and retains only superseded IDs.
-    superseded = {link["target"] for record in iter_records(args.root, manifest)
-                  for link in record.get("links", [])
-                  if link.get("relation") == "supersedes"} if args.current else set()
+    needs_index = args.current or args.assessed or args.format == "table"
+    # Ordinary JSONL queries stream once; the index pass retains only IDs and outcomes.
+    superseded, judged = set(), {}
+    if needs_index:
+        index = [{"id": r["id"], "kind": r["kind"], "outcome": r.get("outcome"), "links": r.get("links", [])}
+                 for r in iter_records(args.root, manifest)]
+        index = [{k: v for k, v in r.items() if v is not None} for r in index]
+        superseded = superseded_ids(index)
+        judged = assessed_outcomes(index, superseded)
+    if not args.current:
+        superseded = set()
     count = 0
     for record in iter_records(args.root, manifest):
         if record["id"] in superseded:
@@ -338,14 +396,17 @@ def search(args):
         if since and parse_time(record["created_at"]) < since:
             continue
         if any(getattr(args, key) is not None and record.get(key) != getattr(args, key)
-               for key in ("kind", "status", "outcome")):
+               for key in ("kind", "status")):
+            continue
+        if args.outcome is not None and record.get("outcome") != args.outcome and not (
+                args.assessed and args.outcome in judged.get(record["id"], ())):
             continue
         if args.tag and args.tag.casefold() not in [tag.casefold() for tag in record.get("tags", [])]:
             continue
         searchable = dump(record).casefold()
         if not all(term in searchable for term in terms):
             continue
-        print(dump(record))
+        print(table_line(record, judged) if args.format == "table" else dump(record))
         count += 1
         if args.limit and count >= args.limit:
             break
@@ -393,6 +454,10 @@ def main(argv=None):
     command.add_argument("--since", metavar="DATETIME", help="Only records created at or after this RFC 3339 time")
     command.add_argument("--current", action="store_true",
                          help="Hide records that another record supersedes")
+    command.add_argument("--assessed", action="store_true",
+                         help="With --outcome, also match experiments/runs judged so by a non-superseded assessing finding (v0.2)")
+    command.add_argument("--format", choices=("jsonl", "table"), default="jsonl",
+                         help="jsonl (default, full records) or table (one line per record: date, kind, status, outcome, id, title)")
     command.set_defaults(func=search)
     command = sub.add_parser("show", help="Print one record by UUID")
     command.add_argument("id")

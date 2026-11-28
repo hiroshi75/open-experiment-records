@@ -46,11 +46,27 @@ To search from code with the CLI's semantics (filters, `current`, `assessed`, fi
 ```python
 rows = oer.search_records(root, ["timeout"], kind="run", status="failed", current=True)
 hits = oer.search_records(root, "temperature", fields=["title", "summary"], limit=20)
+print("\n".join(oer.format_table(root, hits)))           # same lines as search --format table
 ```
+
+Corrections stay immutable full records; `amend_record` writes them for you, copying the target and changing only
+what you name. `resolve_current` and `stale_links` find what currently stands for a record and which links still cite
+a replaced one:
+
+```python
+new = oer.amend_record(root, old_id, set_fields={"status": "paused"}, note="0.2 could not express a pause",
+                       id=str(uuid.uuid5(ns, "example:migrate:" + old_id)), if_absent=True)  # repeatable
+oer.resolve_current(root, old_id)          # -> [new]
+for s in oer.stale_links(root):            # findings still citing replaced records
+    print(s["record"], s["relation"], s["target"], "->", s["current"])
+```
+
+When a new format version can state an old record's meaning more precisely, re-expressing it is optional; if you do,
+amend with `supersedes` and a note naming the reason (no evidence changed, so not `revises`).
 
 `append_record` validates against the record's own version, takes the project-wide lock shared with the CLI, fills
 generated fields and returns the ID; with `if_absent=True` an identical retry is a no-op and conflicting content is an
-error. The input dictionary is not modified. `append_record`, `load_records` and `search_records` are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package). `search_records()` returns unchanged records as a list, defaults to 20 matches just like the CLI, and accepts `limit=0` for unlimited results. It validates filter arguments, not the scientific claims. Use an explicit limit for agent context.
+error. The input dictionary is not modified. `append_record`, `load_records`, `search_records`, `format_table`, `resolve_current`, `stale_links` and `amend_record` are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package). `search_records()` returns unchanged records as a list, defaults to 20 matches just like the CLI, and accepts `limit=0` for unlimited results. It validates filter arguments, not the scientific claims. Use an explicit limit for agent context.
 
 ## Branches, worktrees and the default shard
 

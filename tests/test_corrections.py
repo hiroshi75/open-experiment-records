@@ -36,6 +36,23 @@ class TestCorrections(unittest.TestCase):
         self.claim = add({"kind": "finding", "title": "Claim", "summary": "uses the hold",
                           "links": [{"relation": "supported_by", "target": self.j1}]})
 
+    def test_amend_json_pointer_for_dotted_keys(self):
+        old = records.append_record(self.root, {"kind": "experiment", "title": "E", "summary": "s",
+                                                "status": "completed",
+                                                "extensions": {"org.example": {"key": "k1", "keep": 1}}})
+        new = records.amend_record(self.root, old, set_fields={"/extensions/org.example/key": "k2"},
+                                   unset=["/extensions/org.example/keep"])
+        rec = next(r for r in records.load_records(self.root) if r["id"] == new)
+        self.assertEqual(rec["extensions"], {"org.example": {"key": "k2"}})
+        done = cli(self.root, "amend", new, "--unset", "/extensions/org.example")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        rec = next(r for r in records.load_records(self.root) if r["id"] == done.stdout.strip())
+        self.assertEqual(rec["extensions"], {})
+        with self.assertRaises(ValueError):    # dotted form splits the namespace
+            records.amend_record(self.root, old, unset=["extensions.org.example"])
+        with self.assertRaises(ValueError):
+            records.amend_record(self.root, old, set_fields={"/extensions/~2": 1})
+
     def tearDown(self):
         self.tmp.cleanup()
 

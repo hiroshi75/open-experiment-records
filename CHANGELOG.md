@@ -8,6 +8,7 @@ Record format unchanged (v0.3 draft). See [proposal 0005](docs/proposals/0005-co
 - `stale_links()` / `stale`: links from current records to replaced targets, for review.
 - `amend_record()` / `amend`: complete replacement records with only the stated changes (repeatable with a stable id).
 - `format_table()`: supported equivalent of `search --format table`.
+- `amend --set/--unset` and `amend_record()` accept JSON Pointer paths (`/extensions/org.example/key`), so keys containing dots, such as extension namespaces, can be changed without replacing the whole parent object.
 
 ## v0.3 draft
 

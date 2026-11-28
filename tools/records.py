@@ -8,6 +8,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -378,25 +379,37 @@ def format_table(root, records, *, all_records=None):
     return [table_line(record, judged) for record in records]
 
 
-def _set_path(obj, dotted, value):
-    parts = dotted.split(".")
+def _edit_parts(path):
+    """Object keys for an amend path: dotted (a.b.c) or an RFC 6901 JSON Pointer (/a/b.c) for keys containing dots."""
+    if path.startswith("/"):
+        tokens = path[1:].split("/")
+        if any(re.search(r"~(?![01])", token) for token in tokens):
+            raise ValueError(f"Invalid JSON Pointer escape: {path!r}")
+        parts = [token.replace("~1", "/").replace("~0", "~") for token in tokens]
+    else:
+        parts = path.split(".")
     if not all(parts):
-        raise ValueError(f"Invalid field path: {dotted!r}")
+        raise ValueError(f"Invalid field path: {path!r}")
+    return parts
+
+
+def _set_path(obj, path, value):
+    parts = _edit_parts(path)
     for part in parts[:-1]:
         if not isinstance(obj.get(part, {}), dict):
-            raise ValueError(f"Cannot set {dotted!r}: {part!r} is not an object")
+            raise ValueError(f"Cannot set {path!r}: {part!r} is not an object (lists are replaced whole)")
         obj = obj.setdefault(part, {})
     obj[parts[-1]] = value
 
 
-def _unset_path(obj, dotted):
-    parts = dotted.split(".")
+def _unset_path(obj, path):
+    parts = _edit_parts(path)
     for part in parts[:-1]:
         obj = obj.get(part)
         if not isinstance(obj, dict):
-            raise ValueError(f"Cannot unset {dotted!r}: path does not exist")
+            raise ValueError(f"Cannot unset {path!r}: path does not exist")
     if parts[-1] not in obj:
-        raise ValueError(f"Cannot unset {dotted!r}: path does not exist")
+        raise ValueError(f"Cannot unset {path!r}: path does not exist")
     del obj[parts[-1]]
 
 
@@ -407,8 +420,9 @@ def amend_record(root, target_id, *, set_fields=None, unset=(), relation="supers
     Supported Python entry point. Records stay immutable: the result is a new, complete record (readers need no
     overlay logic) that links to the target with `supersedes` (correction) or `revises` (0.3+: new evidence or
     conditions). Copied: every field except id, created_at, format_version (the manifest's is used) and
-    provenance.import (whose key identified the target). set_fields maps dotted paths to new values (a whole
-    list such as links is replaced as a unit); unset lists dotted paths to remove. Use a stable id with
+    provenance.import (whose key identified the target). set_fields maps paths to new values (a whole
+    list such as links is replaced as a unit); unset lists paths to remove. Paths are dotted (a.b) or, for keys
+    containing dots such as extension namespaces, JSON Pointers (/extensions/org.example/key). Use a stable id with
     if_absent=True for repeatable migrations."""
     if relation not in REPLACEMENT_RELATIONS:
         raise ValueError(f"relation must be one of {REPLACEMENT_RELATIONS}")
@@ -818,8 +832,8 @@ def main(argv=None):
     command = sub.add_parser("amend", help="Append a full replacement of a record with only the given changes")
     command.add_argument("target")
     command.add_argument("--set", action="append", metavar="KEY.PATH=VALUE",
-                         help="New value (JSON, else string) for a dotted path; repeatable; lists are replaced whole")
-    command.add_argument("--unset", action="append", metavar="KEY.PATH", help="Remove a dotted path; repeatable")
+                         help="New value (JSON, else string) for a dotted path or JSON Pointer; repeatable; lists are replaced whole")
+    command.add_argument("--unset", action="append", metavar="KEY.PATH", help="Remove a dotted path or JSON Pointer; repeatable")
     command.add_argument("--relation", choices=REPLACEMENT_RELATIONS, default="supersedes",
                          help="supersedes = correction (default); revises = new evidence or conditions (0.3+)")
     command.add_argument("--note", help="Note on the replacement link (why)")

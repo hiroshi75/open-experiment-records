@@ -33,3 +33,4 @@ jobs:
       - if: runner.os == 'Windows'
         run: python -m unittest discover -s tests -p test_v02.py -v
       - run: python tools/records.py --root examples/decision-model/experiment-records validate
+      - run: python tools/records.py --root examples/assessment/experiment-records validate

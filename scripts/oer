@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Launcher for the reference CLI (tools/records.py) bundled with the plugin.
+# - Finds the nearest experiment-records/ above the current directory unless --root is given.
+# - Uses a Python that already has jsonschema; otherwise `uv run --with`; otherwise a private venv in
+#   ${OER_HOME:-~/.cache/open-experiment-records}. Never touches the project's own environment.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLI="$HERE/../tools/records.py"
+REQ='jsonschema[format]>=4.23,<5'
+
+args=("$@")
+has_root=0
+for a in "$@"; do [[ "$a" == "--root" || "$a" == --root=* ]] && has_root=1; done
+if [[ $has_root -eq 0 ]]; then
+  d="$PWD"
+  while [[ "$d" != "/" ]]; do
+    if [[ -f "$d/experiment-records/manifest.json" ]]; then args=(--root "$d/experiment-records" "${args[@]}"); break; fi
+    d="$(dirname "$d")"
+  done
+fi
+
+PY="$(command -v python3 || true)"
+if [[ -n "$PY" ]] && "$PY" -c 'import jsonschema, rfc3339_validator, sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+  exec "$PY" "$CLI" "${args[@]}"
+fi
+if command -v uv >/dev/null 2>&1; then
+  exec uv run --quiet --no-project --python '>=3.10' --with "$REQ" python "$CLI" "${args[@]}"
+fi
+VENV="${OER_HOME:-$HOME/.cache/open-experiment-records}/venv"
+if [[ ! -x "$VENV/bin/python" ]]; then
+  [[ -n "$PY" ]] && "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || { echo "open-experiment-records: python3 (3.10+) is required" >&2; exit 1; }
+  "$PY" -m venv "$VENV" >&2
+fi
+if ! "$VENV/bin/python" -c 'import jsonschema, rfc3339_validator' 2>/dev/null; then
+  "$VENV/bin/python" -m pip install --quiet "$REQ" >&2
+fi
+exec "$VENV/bin/python" "$CLI" "${args[@]}"

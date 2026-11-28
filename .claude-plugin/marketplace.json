@@ -1,0 +1,14 @@
+{
+  "name": "open-experiment-records",
+  "owner": {"name": "Open Experiment Records contributors", "url": "https://github.com/hiroshi75/open-experiment-records"},
+  "description": "Marketplace for the Open Experiment Records Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "open-experiment-records",
+      "source": "./",
+      "description": "Local, searchable experiment memory: search before planning, record results and failures, link findings to evidence.",
+      "category": "productivity",
+      "tags": ["research", "experiments", "ml"]
+    }
+  ]
+}

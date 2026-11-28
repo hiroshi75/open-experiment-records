@@ -20,7 +20,7 @@ if [[ $has_root -eq 0 ]]; then
 fi
 
 PY="$(command -v python3 || true)"
-if [[ -n "$PY" ]] && "$PY" -c 'import jsonschema, sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+if [[ -n "$PY" ]] && "$PY" -c 'import jsonschema, rfc3339_validator, sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
   exec "$PY" "$CLI" "${args[@]}"
 fi
 if command -v uv >/dev/null 2>&1; then
@@ -28,7 +28,10 @@ if command -v uv >/dev/null 2>&1; then
 fi
 VENV="${OER_HOME:-$HOME/.cache/open-experiment-records}/venv"
 if [[ ! -x "$VENV/bin/python" ]]; then
-  [[ -n "$PY" ]] || { echo "open-experiment-records: python3 (3.10+) is required" >&2; exit 1; }
-  "$PY" -m venv "$VENV" >&2 && "$VENV/bin/python" -m pip install --quiet "$REQ" >&2
+  [[ -n "$PY" ]] && "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || { echo "open-experiment-records: python3 (3.10+) is required" >&2; exit 1; }
+  "$PY" -m venv "$VENV" >&2
+fi
+if ! "$VENV/bin/python" -c 'import jsonschema, rfc3339_validator' 2>/dev/null; then
+  "$VENV/bin/python" -m pip install --quiet "$REQ" >&2
 fi
 exec "$VENV/bin/python" "$CLI" "${args[@]}"

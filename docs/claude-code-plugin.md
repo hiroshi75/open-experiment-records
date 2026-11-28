@@ -24,13 +24,12 @@ From a shell: `claude plugin marketplace add hiroshi75/open-experiment-records` 
 | `/open-experiment-records:record [what]` | Append experiment / run / failure records |
 | `/open-experiment-records:finding <claim>` | Record a cross-experiment finding with `supported_by` links |
 | `/open-experiment-records:validate` | Validate against the schemas |
-| SessionStart hook | Read-only. If the project has `experiment-records/manifest.json`, adds a short summary (counts, failures, outcomes, five most recent titles) to the session context. Silent otherwise. Standard library only; 10 s timeout |
+| SessionStart hook | Read-only. If the project has `experiment-records/manifest.json`, adds aggregate counts (no titles or free text) to the session context. A bounded scan of up to 64 shards, 2 MiB and approximately 2 s may be partial. Silent otherwise. Standard library only; 10 s hook timeout |
 | `scripts/oer` | Launcher for `tools/records.py`: finds the nearest `experiment-records/`, then uses a Python that already has `jsonschema`, else `uv run --with`, else a private venv in `${OER_HOME:-~/.cache/open-experiment-records}` |
 
 ## Privacy
 
-The plugin reads local files only. It never pushes, uploads, enables indexing or sets a metadata licence; the skill
-tells the agent to ask before doing any of these. Records remain wherever the project keeps them.
+The plugin stores records locally and does not push, publish, enable indexing or set a metadata license. Initialization and recording commands do write local files. The SessionStart summary enters Claude's session context; explicit searches and agent reads can expose record content to the configured model provider under its data policies. Set OER_SESSION_SUMMARY=0 in the hook environment to disable the summary. The launcher may download dependencies or Python from package repositories if not already installed. Review your model provider and dependency policy before use with sensitive projects. The format's indexing setting is not a model-context privacy control.
 
 ## Project-specific automation
 

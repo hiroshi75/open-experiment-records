@@ -70,9 +70,7 @@ See [the specification](SPECIFICATION.md), [JSON Schemas](schema/), and [the syn
 ```
 
 The plugin adds the portable skill, commands (`/open-experiment-records:search`, `:record`, `:finding`, `:validate`,
-`:init`) and a read-only SessionStart hook that tells Claude how many records the project has, so prior attempts and
-failures are searched before new work is planned. It bundles the reference CLI with its own Python dependency handling
-and never uploads anything. See [docs/claude-code-plugin.md](docs/claude-code-plugin.md).
+`:init`) and a read-only, bounded SessionStart hook that reminds Claude to search prior attempts. The hook sends only aggregate counts (no titles or free text) to session context and may report a partial scan. The launcher may fetch Python dependencies; it does not publish records. Explicit searches can put record content into the model context. See [docs/claude-code-plugin.md](docs/claude-code-plugin.md).
 
 ### Use it with an AI agent
 

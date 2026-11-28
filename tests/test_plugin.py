@@ -12,7 +12,7 @@ EXAMPLE_PROJECT = BASE / "examples" / "decision-model"
 
 
 def hook(project_dir):
-    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(project_dir)}
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(project_dir), "OER_SESSION_SUMMARY": "1"}
     return subprocess.run([sys.executable, str(BASE / "scripts" / "session_start.py")], env=env,
                           capture_output=True, text=True, encoding="utf-8")
 
@@ -38,6 +38,20 @@ class TestPlugin(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             result = hook(tmp)
             self.assertEqual((result.returncode, result.stdout), (0, ""))
+
+    def test_summary_is_bounded_and_does_not_emit_titles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            root.mkdir()
+            (root / "manifest.json").write_text(json.dumps({"record_files": ["records.jsonl"]}))
+            (root / "records.jsonl").write_text(
+                json.dumps({"kind": "experiment", "title": "SENSITIVE TITLE", "status": "failed"}) + "\n"
+                + '{"kind":"run","title":"' + "x" * (2 * 1024 * 1024) + '"}\n')
+            result = hook(tmp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Partial scan", result.stdout)
+            self.assertNotIn("SENSITIVE TITLE", result.stdout)
+            self.assertIn("at least 1 records", result.stdout)
 
     def test_launcher_finds_root(self):
         result = subprocess.run([str(BASE / "scripts" / "oer"), "validate"], cwd=EXAMPLE_PROJECT,

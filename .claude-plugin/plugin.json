@@ -1,0 +1,21 @@
+{
+  "name": "open-experiment-records",
+  "version": "0.1.0",
+  "displayName": "Open Experiment Records",
+  "description": "Local, searchable experiment memory for Claude Code: look up prior attempts, failures and findings before planning, and record results (successes and failures) as Open Experiment Records JSONL. Nothing is uploaded.",
+  "author": {
+    "name": "Open Experiment Records contributors",
+    "url": "https://github.com/hiroshi75/open-experiment-records"
+  },
+  "homepage": "https://github.com/hiroshi75/open-experiment-records",
+  "repository": "https://github.com/hiroshi75/open-experiment-records",
+  "license": "MIT",
+  "keywords": [
+    "experiments",
+    "research",
+    "reproducibility",
+    "negative-results",
+    "lab-notebook",
+    "jsonl"
+  ]
+}

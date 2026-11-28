@@ -41,9 +41,16 @@ oer.append_record(root, {"id": rid, "kind": "run", "title": "Synthetic example r
 current = oer.load_records(root, current=True, validate=True)
 ```
 
+To search from code with the CLI's semantics (filters, `current`, `assessed`, field-scoped terms):
+
+```python
+rows = oer.search_records(root, ["timeout"], kind="run", status="failed", current=True)
+hits = oer.search_records(root, "temperature", fields=["title", "summary"], limit=20)
+```
+
 `append_record` validates against the record's own version, takes the project-wide lock shared with the CLI, fills
 generated fields and returns the ID; with `if_absent=True` an identical retry is a no-op and conflicting content is an
-error. The input dictionary is not modified. These two functions are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package).
+error. The input dictionary is not modified. `append_record`, `load_records` and `search_records` are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package).
 
 ## For agent developers
 

@@ -14,6 +14,25 @@ From a shell: `claude plugin marketplace add hiroshi75/open-experiment-records` 
 `claude plugin install open-experiment-records@open-experiment-records`. For a local checkout during development:
 `claude --plugin-dir /path/to/open-experiment-records`.
 
+### Enable it in each project
+
+A project-scoped install enables the plugin only for the project in which it was installed. To use the installed
+plugin in another project, enable it there in `.claude/settings.json` (commit this file if collaborators should get
+the plugin too), then restart Claude Code in that project:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "open-experiment-records": {"source": {"source": "github", "repo": "hiroshi75/open-experiment-records"}}
+  },
+  "enabledPlugins": {"open-experiment-records@open-experiment-records": true}
+}
+```
+
+Alternatively, run `/plugin install open-experiment-records@open-experiment-records` again from that project, or
+install it at user scope to enable it everywhere. Enabling the plugin does not create `experiment-records/`; use
+`/open-experiment-records:init`.
+
 ## What it adds
 
 | Component | Purpose |

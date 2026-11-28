@@ -400,37 +400,73 @@ def table_line(record, judged):
     return f"{when}  {record['kind']:<10} {state:<9} own={own} assessed={assessed}  {record['id']}  {title}"
 
 
-def search(args):
-    manifest = load_manifest(args.root)
-    terms = [part.casefold() for term in args.query for part in term.split()]
-    conditions = parse_where(args.where)
-    since = parse_time(args.since) if args.since else None
+def _search(root, manifest, query=(), *, kind=None, status=None, outcome=None, tag=None, where=None, since=None,
+            current=False, assessed=False, fields=None, need_judged=False):
+    """Yield (record, judged) for matching records, streaming the shards."""
+    terms = [part.casefold() for term in query for part in term.split()]
+    conditions = parse_where(where)
+    since = parse_time(since) if since else None
+    for field in fields or ():
+        if not all(field.split(".")):
+            raise ValueError(f"Invalid field path: {field!r}")
     # Stream JSONL instead of materializing every record. Keep only relation-derived IDs/outcomes.
-    needs_assessments = args.assessed or args.format == "table"
-    superseded = superseded_ids(iter_records(args.root, manifest)) if (
-        args.current or needs_assessments) else set()
-    judged = assessed_outcomes(iter_records(args.root, manifest), superseded) if needs_assessments else {}
-    if not args.current:
+    needs_assessments = assessed or need_judged
+    superseded = superseded_ids(iter_records(root, manifest)) if (current or needs_assessments) else set()
+    judged = assessed_outcomes(iter_records(root, manifest), superseded) if needs_assessments else {}
+    if not current:
         superseded = set()
-    count = 0
-    for record in iter_records(args.root, manifest):
+    for record in iter_records(root, manifest):
         if record["id"] in superseded:
             continue
         if conditions and not matches_where(record, conditions):
             continue
         if since and parse_time(record["created_at"]) < since:
             continue
-        if any(getattr(args, key) is not None and record.get(key) != getattr(args, key)
-               for key in ("kind", "status")):
+        if (kind is not None and record.get("kind") != kind) or (status is not None and record.get("status") != status):
             continue
-        if args.outcome is not None and record.get("outcome") != args.outcome and not (
-                args.assessed and args.outcome in judgments_for(record, judged)):
+        if outcome is not None and record.get("outcome") != outcome and not (
+                assessed and outcome in judgments_for(record, judged)):
             continue
-        if args.tag and args.tag.casefold() not in [tag.casefold() for tag in record.get("tags", [])]:
+        if tag and tag.casefold() not in [t.casefold() for t in record.get("tags", [])]:
             continue
-        searchable = dump(record).casefold()
-        if not all(term in searchable for term in terms):
-            continue
+        if terms:
+            if fields:
+                parts = [get_path(record, f) for f in fields]
+                searchable = " ".join(dump(v) for v in parts if v is not MISSING).casefold()
+            else:
+                searchable = dump(record).casefold()
+            if not all(term in searchable for term in terms):
+                continue
+        yield record, judged
+
+
+def search_records(root, query=(), *, kind=None, status=None, outcome=None, tag=None, where=None, since=None,
+                   current=False, assessed=False, fields=None, limit=0):
+    """Return matching records as a list (supported Python entry point; same semantics as the CLI search).
+
+    query: terms (case-insensitive AND substring). fields: optional dotted paths (e.g. ["title", "summary"]) that
+    restrict where terms must occur; default is the whole record. where: ["key.path=value", ...].
+    since: RFC 3339 string. limit=0 means unlimited. Records are returned unchanged.
+    """
+    root = Path(root)
+    if isinstance(query, str):
+        query = [query]
+    out = []
+    for record, _ in _search(root, load_manifest(root), query, kind=kind, status=status, outcome=outcome, tag=tag,
+                             where=where, since=since, current=current, assessed=assessed, fields=fields):
+        out.append(record)
+        if limit and len(out) >= limit:
+            break
+    return out
+
+
+def search(args):
+    manifest = load_manifest(args.root)
+    count = 0
+    for record, judged in _search(args.root, manifest, args.query, kind=args.kind, status=args.status,
+                                  outcome=args.outcome, tag=args.tag, where=args.where, since=args.since,
+                                  current=args.current, assessed=args.assessed, fields=args.fields,
+                                  need_judged=args.format == "table"):
         print(table_line(record, judged) if args.format == "table" else dump(record))
         count += 1
         if args.limit and count >= args.limit:
@@ -481,6 +517,8 @@ def main(argv=None):
                          help="Hide records that another record supersedes")
     command.add_argument("--assessed", action="store_true",
                          help="With --outcome, also match experiments/runs judged so by a non-superseded assessing finding (v0.2)")
+    command.add_argument("--in", dest="fields", action="append", metavar="KEY.PATH",
+                         help="Match query terms only in this field (repeatable, e.g. --in title --in summary)")
     command.add_argument("--format", choices=("jsonl", "table"), default="jsonl",
                          help="jsonl (default) or table (date, kind, status, own and assessed outcomes, ID, bounded title)")
     command.set_defaults(func=search)

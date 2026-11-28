@@ -22,17 +22,28 @@ import importlib.util, uuid
 spec = importlib.util.spec_from_file_location("oer_records", "path/to/tools/records.py")
 oer = importlib.util.module_from_spec(spec); spec.loader.exec_module(oer)
 
-NS = uuid.UUID("...")  # one fixed namespace per project
-rid = str(uuid.uuid5(NS, "run:eval:exp-12:dev:2026-11-28T17:01:02Z"))   # stable key → idempotent retries
-oer.append_record("experiment-records", {"id": rid, "kind": "run", "title": "exp-12 on dev", "status": "completed",
-                                         "summary": "...", "links": [{"relation": "run_of", "target": exp_id}]},
+from pathlib import Path
+import json
+
+# Initialize the project with the CLI first. Keep the script and schema directory together.
+root = Path("experiment-records")
+ns = uuid.UUID(json.loads((root / "manifest.json").read_text(encoding="utf-8"))["project_id"])
+exp_id = str(uuid.uuid5(ns, "example:exp-12"))
+oer.append_record(root, {"id": exp_id, "kind": "experiment", "title": "Example evaluation",
+                         "status": "planned", "summary": "Illustrative plan, not real evidence."},
                   if_absent=True)
-current = oer.load_records("experiment-records", current=True)
+# A stable key identifies the same execution, never different executions or content.
+rid = str(uuid.uuid5(ns, "example:run:exp-12:dev:1"))
+oer.append_record(root, {"id": rid, "kind": "run", "title": "Synthetic example run",
+                         "status": "completed", "summary": "Illustrative completion, not a real measurement.",
+                         "links": [{"relation": "run_of", "target": exp_id}]},
+                  if_absent=True)
+current = oer.load_records(root, current=True, validate=True)
 ```
 
 `append_record` validates against the record's own version, takes the project-wide lock shared with the CLI, fills
 generated fields and returns the ID; with `if_absent=True` an identical retry is a no-op and conflicting content is an
-error. `load_records(..., current=True)` drops superseded records.
+error. The input dictionary is not modified. These two functions are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package).
 
 ## For agent developers
 

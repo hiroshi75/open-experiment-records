@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.1 reference tools and plugin
+
+The record format remains v0.2 (v0.1 is still supported).
+
+- Supported Python entry points: `append_record()` and `load_records()`.
+- Assessment-aware outcome filtering; superseded judgments do not contribute, and conflicting active judgments are not collapsed.
+- Compact table search with separate direct/assessed outcomes and bounded, single-line titles.
+- Tests for Python API integrity, duplicate IDs, conflicting assessments and cross-platform search.
+
 ## v0.2 draft
 
 Based on practical adoption in an independent judgment-model research project, and the proposals in [#1](https://github.com/hiroshi75/open-experiment-records/pull/1) and [#2](https://github.com/hiroshi75/open-experiment-records/pull/2).

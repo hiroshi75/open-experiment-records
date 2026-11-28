@@ -33,7 +33,9 @@ class TestLibraryAndSearch(unittest.TestCase):
         stable = str(uuid.uuid5(uuid.NAMESPACE_URL, "example:exp-1"))
         rec = {"id": stable, "kind": "experiment", "title": "E1", "summary": "s", "status": "completed",
                "created_at": "2026-01-01T00:00:00Z"}
-        self.assertEqual(records.append_record(self.root, rec, if_absent=True), stable)
+        before = dict(rec)
+        self.assertEqual(records.append_record(self.root, record=rec, if_absent=True), stable)
+        self.assertEqual(rec, before)  # caller-owned input is unchanged
         self.assertEqual(records.append_record(self.root, rec, if_absent=True), stable)   # idempotent retry
         with self.assertRaises(ValueError):
             records.append_record(self.root, {**rec, "summary": "changed"}, if_absent=True)
@@ -45,6 +47,43 @@ class TestLibraryAndSearch(unittest.TestCase):
         self.assertEqual(len(records.load_records(self.root)), 2)
         self.assertEqual([r["id"] for r in records.load_records(self.root, current=True)], [fix])
         self.assertEqual(cli(self.root, "validate").returncode, 0)
+
+    def test_api_rejects_nonobject_and_validated_load_rejects_duplicates(self):
+        with self.assertRaises(ValueError):
+            records.append_record(self.root, [("kind", "experiment")])
+        records.append_record(self.root, {"kind": "experiment", "title": "Test", "summary": "s",
+                                          "status": "completed"})
+        path = self.root / "records/0001.jsonl"
+        line = path.read_text(encoding="utf-8")
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(line)
+        with self.assertRaisesRegex(ValueError, "Duplicate record ID"):
+            records.load_records(self.root, current=True, validate=True)
+
+    def test_conflicting_assessments_and_failed_targets(self):
+        exp = records.append_record(self.root, {"kind": "experiment", "title": "conflict\n\x1b[31m" + "x" * 200,
+                                                "summary": "s", "status": "completed", "outcome": "positive"})
+        failed = records.append_record(self.root, {"kind": "experiment", "title": "failed",
+                                                   "summary": "s", "status": "failed"})
+        for target, outcome in [(exp, "negative"), (exp, "inconclusive"), (failed, "negative")]:
+            records.append_record(self.root, {"kind": "finding", "title": "judgment", "outcome": outcome,
+                                              "summary": "s", "links": [
+                                                  {"relation": "assesses", "target": target},
+                                                  {"relation": "supported_by", "target": target}]})
+        result = cli(self.root, "search", "--kind", "experiment", "--outcome", "negative",
+                     "--assessed", "--current", "--format", "table")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+        self.assertIn(exp, result.stdout)
+        self.assertNotIn(failed, result.stdout)
+        self.assertIn("own=positive", result.stdout)
+        self.assertIn("assessed=inconclusive,negative", result.stdout)
+        self.assertNotIn("\x1b", result.stdout)
+        self.assertNotIn("x" * 121, result.stdout)
+        self.assertTrue(result.stdout.rstrip().endswith("..."))
+        raw = cli(self.root, "search", "--kind", "experiment", "--outcome", "negative", "--assessed")
+        self.assertEqual(raw.returncode, 0, raw.stderr)
+        self.assertEqual(json.loads(raw.stdout)["outcome"], "positive")  # raw record is not rewritten
 
     def test_assessed_outcome_and_table(self):
         exp = records.append_record(self.root, {"kind": "experiment", "title": "Try contrastive loss",

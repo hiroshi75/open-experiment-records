@@ -1,6 +1,6 @@
 {
   "name": "open-experiment-records",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "displayName": "Open Experiment Records",
   "description": "Local, searchable experiment memory for Claude Code: look up prior attempts, failures and findings before planning, and record results (successes and failures) as Open Experiment Records JSONL. Records are not published by the plugin; agent reads can enter model context.",
   "author": {

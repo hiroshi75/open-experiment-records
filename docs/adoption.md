@@ -12,6 +12,39 @@ The best adoption test is whether another session can answer "what did we alread
 
 Export the core record envelope and use extensions for domain-specific data. Reuse existing artifact storage; never silently upload or change licenses. Start with a JSONL exporter and a local query command. SDKs, adapters for MLflow/Optuna/DVC, and MCP adapters are possible later; none are dependencies of v0.1.
 
+### Recording from Python
+
+Tools that record automatically (trainers, evaluation harnesses, CI, job queues) can import the reference
+implementation instead of shelling out or re-implementing validation and locking:
+
+```python
+import importlib.util, uuid
+spec = importlib.util.spec_from_file_location("oer_records", "path/to/tools/records.py")
+oer = importlib.util.module_from_spec(spec); spec.loader.exec_module(oer)
+
+from pathlib import Path
+import json
+
+# Initialize the project with the CLI first. Keep the script and schema directory together.
+root = Path("experiment-records")
+ns = uuid.UUID(json.loads((root / "manifest.json").read_text(encoding="utf-8"))["project_id"])
+exp_id = str(uuid.uuid5(ns, "example:exp-12"))
+oer.append_record(root, {"id": exp_id, "kind": "experiment", "title": "Example evaluation",
+                         "status": "planned", "summary": "Illustrative plan, not real evidence."},
+                  if_absent=True)
+# A stable key identifies the same execution, never different executions or content.
+rid = str(uuid.uuid5(ns, "example:run:exp-12:dev:1"))
+oer.append_record(root, {"id": rid, "kind": "run", "title": "Synthetic example run",
+                         "status": "completed", "summary": "Illustrative completion, not a real measurement.",
+                         "links": [{"relation": "run_of", "target": exp_id}]},
+                  if_absent=True)
+current = oer.load_records(root, current=True, validate=True)
+```
+
+`append_record` validates against the record's own version, takes the project-wide lock shared with the CLI, fills
+generated fields and returns the ID; with `if_absent=True` an identical retry is a no-op and conflicting content is an
+error. The input dictionary is not modified. These two functions are the supported Python entry points; other helpers are implementation details. `load_records(..., current=True)` drops superseded records; `validate=True` checks schema, semantic constraints and duplicate IDs before filtering. It returns a list, not a streaming iterator. For consistent reads, use a stable snapshot or pause writers. The reference API is available from a checkout (not yet a separately distributed Python package).
+
 ## For agent developers
 
 Distribute the portable skill or equivalent instructions. Record important attempts consistently, including unsuccessful ones. Integrate with the existing execution loop rather than relying on a human to fill a form. Avoid high-volume low-value logs.

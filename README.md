@@ -62,6 +62,17 @@ The new version supports experiment start/end times, uncertainty in metrics, exp
 
 For local reuse, the CLI supports `search --where parameters.seed=42`, `--since` (RFC 3339 timestamp), and `--current` (exclude superseded records). For repeated imports, use a stable UUID and `append --if-absent -` to avoid duplicates without overwriting conflicting data.
 
+### Reuse records from code and search efficiently
+
+Python trainers, evaluation harnesses and job queues can call the supported `append_record()` and `load_records()` functions without launching a subprocess. See [Recording from Python](docs/adoption.md#recording-from-python).
+
+```sh
+python tools/records.py --root examples/assessment/experiment-records search --current --format table
+python tools/records.py --root examples/assessment/experiment-records search --kind experiment --outcome inconclusive --assessed --current --format table
+```
+
+The compact table distinguishes a record's own outcome from outcomes of non-superseded assessing findings. Different assessments may disagree. With `--assessed`, an outcome filter matches the direct outcome **or** an active assessment of a completed experiment/run. JSONL remains the default and always returns the stored record unchanged; use `show <id>` and inspect the relevant findings and their evidence for details.
+
 ## A small format, not a new tracking service
 
 ```text

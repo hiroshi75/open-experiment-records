@@ -1,6 +1,6 @@
 # Proposal 0006 — Sharing architecture: from one project to many people
 
-Status: draft for discussion. Not normative. Supersedes nothing yet. It frames issues #10, #11 and #12 as one design and replaces the open-ended part of docs/future-discovery.md with a concrete target.
+Status: draft for discussion. Not normative. Phases 0 and 1 are implemented in the reference tooling (see CHANGELOG). Supersedes nothing yet. It frames issues #10, #11 and #12 as one design and replaces the open-ended part of docs/future-discovery.md with a concrete target.
 
 ## 1. Goal
 

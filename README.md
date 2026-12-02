@@ -62,6 +62,19 @@ The new version supports experiment start/end times, uncertainty in metrics, exp
 
 For local reuse, the CLI supports `search --where parameters.seed=42`, `--since` (RFC 3339 timestamp), and `--current` (exclude superseded records). For repeated imports, use a stable UUID and `append --if-absent -` to avoid duplicates without overwriting conflicting data.
 
+### Search across your own projects
+
+If you keep several projects on one machine, register them once and search them together. Nothing is read from a project you have not registered. The registry is your own config file (`${XDG_CONFIG_HOME:-~/.config}/open-experiment-records/sources.json`, or `$OER_SOURCES`), never committed to a repository.
+
+```bash
+python tools/records.py --root ~/work/proj-a/experiment-records sources add
+python tools/records.py --root ~/work/client-x/experiment-records sources add --isolated   # never read elsewhere
+python tools/records.py --root ~/work/proj-b/experiment-records sources add --share-into proj-a
+python tools/records.py --root ~/work/proj-a/experiment-records search tokenizer --sources all --format table
+```
+
+Results are wrapped as `{"source": {...}, "record": {...}}` (a source column in table output); stored records are never changed. `show <id>` and `resolve <id>` fall back to readable registered projects (`--local` disables this). From Python use `search_sources()`, `find_record()` and `add_source()`. This is phase 1 of the [sharing architecture](docs/proposals/0006-sharing-architecture.md).
+
 ### Reuse records from code and search efficiently
 
 Python trainers, evaluation harnesses and job queues can call the supported `append_record()`, `load_records()`, `search_records()`, `format_table()`, `resolve_current()`, `stale_links()` and `amend_record()` functions without launching a subprocess. See [Recording from Python](docs/adoption.md#recording-from-python).

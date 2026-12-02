@@ -1,6 +1,7 @@
 """Small local reference CLI for Open Experiment Records v0.1–v0.3.
 
 Also importable: append_record(root, record, shard=None, if_absent=False) and load_records(root, current=False).
+Cross-project reads use the user's source registry: search_sources(), find_record(), add_source().
 """
 import argparse
 import contextlib
@@ -454,7 +455,17 @@ def amend_record(root, target_id, *, set_fields=None, unset=(), relation="supers
 
 
 def resolve(args):
-    current = resolve_current(args.root, args.id)
+    records = None
+    if not args.local and load_registry():
+        targets, _ = plan_sources(args.root, "all")
+        records = []
+        for info, source_root, manifest in targets:
+            try:
+                records.extend(iter_records(source_root, manifest))
+            except (OSError, ValueError):
+                if info["local"]:
+                    raise
+    current = resolve_current(args.root, args.id, records=records)
     if not current:
         raise ValueError(f"No current replacement can be reached for {args.id}")
     for rid in current:
@@ -704,17 +715,7 @@ def _search(root, manifest, query=(), *, kind=None, status=None, outcome=None, t
         yield record, judged
 
 
-def search_records(root, query=(), *, kind=None, status=None, outcome=None, tag=None, where=None, since=None,
-                   current=False, assessed=False, fields=None, limit=20, outcome_basis=None, include_keys=False):
-    """Return matching records as a list (supported Python entry point; same semantics as the CLI search).
-
-    query: terms (case-insensitive AND substring). fields: optional dotted paths (e.g. ["title", "summary"]) that
-    restrict where terms must occur; default is all scalar values (include_keys=True restores legacy key search).
-    JSON Pointer selects exact keys/array positions. where: ["key.path=value", ...].
-    since: RFC 3339 string. Default limit=20, matching the CLI; limit=0 means unlimited.
-    Records are returned unchanged. Use a stable snapshot for a consistent read.
-    """
-    root = Path(root)
+def _search_args(query, fields, where, tag, kind, status, outcome, outcome_basis, limit):
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
         raise ValueError("limit must be a nonnegative integer")
     for name, value, choices in (
@@ -737,11 +738,23 @@ def search_records(root, query=(), *, kind=None, status=None, outcome=None, tag=
         if any(not isinstance(item, str) for item in result):
             raise ValueError(f"{name} must contain strings")
         return result
-    query = strings(query, "query")
-    fields = strings(fields, "fields")
-    where = strings(where, "where")
     if tag is not None and not isinstance(tag, str):
         raise ValueError("tag must be a string")
+    return strings(query, "query"), strings(fields, "fields"), strings(where, "where")
+
+
+def search_records(root, query=(), *, kind=None, status=None, outcome=None, tag=None, where=None, since=None,
+                   current=False, assessed=False, fields=None, limit=20, outcome_basis=None, include_keys=False):
+    """Return matching records as a list (supported Python entry point; same semantics as the CLI search).
+
+    query: terms (case-insensitive AND substring). fields: optional dotted paths (e.g. ["title", "summary"]) that
+    restrict where terms must occur; default is all scalar values (include_keys=True restores legacy key search).
+    JSON Pointer selects exact keys/array positions. where: ["key.path=value", ...].
+    since: RFC 3339 string. Default limit=20, matching the CLI; limit=0 means unlimited.
+    Records are returned unchanged. Use a stable snapshot for a consistent read.
+    """
+    root = Path(root)
+    query, fields, where = _search_args(query, fields, where, tag, kind, status, outcome, outcome_basis, limit)
     out = []
     for record, _ in _search(root, load_manifest(root), query, kind=kind, status=status, outcome=outcome, tag=tag,
                              where=where, since=since, current=current, assessed=assessed, fields=fields,
@@ -752,27 +765,297 @@ def search_records(root, query=(), *, kind=None, status=None, outcome=None, tag=
     return out
 
 
+# --- Reading across a user's registered projects (proposal 0006, phase 1) ---
+# The registry is user configuration, never committed: paths are machine-specific and a manifest must not reveal
+# other private projects. Only registered projects are read (default deny). A source marked isolated is never read
+# into another project; share_into narrows which projects a source may be read into (missing means all registered).
+
+SOURCE_KEYS = ("name", "project_id", "root", "isolated", "share_into")
+SOURCE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+RESERVED_SOURCE_NAMES = ("all", "local")
+
+
+def registry_path():
+    """Path of the user's source registry: $OER_SOURCES, else <config>/open-experiment-records/sources.json.
+
+    <config> is $XDG_CONFIG_HOME, else %APPDATA% on Windows, else ~/.config."""
+    if os.environ.get("OER_SOURCES"):
+        return Path(os.environ["OER_SOURCES"])
+    base = os.environ.get("XDG_CONFIG_HOME") or (os.environ.get("APPDATA") if os.name == "nt" else None)
+    return (Path(base) if base else Path.home() / ".config") / "open-experiment-records" / "sources.json"
+
+
+def _check_source(entry, label):
+    if not isinstance(entry, dict) or not {"name", "project_id", "root"} <= set(entry) or set(entry) - set(SOURCE_KEYS):
+        raise ValueError(f"{label}: expected name, project_id, root and optional isolated, share_into")
+    name = entry["name"]
+    if not isinstance(name, str) or not SOURCE_NAME.match(name) or name in RESERVED_SOURCE_NAMES:
+        raise ValueError(f"{label}: invalid source name {name!r} (letters, digits, . _ -; not all/local)")
+    try:
+        valid_id = str(uuid.UUID(entry["project_id"])) == entry["project_id"]
+    except (TypeError, ValueError, AttributeError):
+        valid_id = False
+    if not valid_id:
+        raise ValueError(f"{label}: project_id must be a lowercase UUID")
+    if not isinstance(entry["root"], str) or not Path(entry["root"]).is_absolute():
+        raise ValueError(f"{label}: root must be an absolute path")
+    if not isinstance(entry.get("isolated", False), bool):
+        raise ValueError(f"{label}: isolated must be true or false")
+    share = entry.get("share_into", ["*"])
+    if not isinstance(share, list) or not share or any(not isinstance(x, str) or not x for x in share):
+        raise ValueError(f"{label}: share_into must be a nonempty list of project names, project IDs or \"*\"")
+
+
+def load_registry(path=None):
+    """Return the registered sources (a list of dicts). A missing registry means no sources (default deny)."""
+    path = Path(path) if path else registry_path()
+    if not path.exists():
+        return []
+    value = read_json(path)
+    if not isinstance(value, dict) or set(value) - {"sources"} or not isinstance(value.get("sources", []), list):
+        raise ValueError(f"{path}: expected an object with a sources list")
+    sources = value.get("sources", [])
+    names, ids = set(), set()
+    for index, entry in enumerate(sources):
+        label = f"{path}: sources[{index}]"
+        _check_source(entry, label)
+        if entry["name"] in names or entry["project_id"] in ids:
+            raise ValueError(f"{label}: duplicate name or project_id")
+        names.add(entry["name"])
+        ids.add(entry["project_id"])
+    return sources
+
+
+def _save_registry(sources, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps({"sources": sources}, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".sources-", suffix=".json")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(data)
+        os.replace(temp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp)
+        raise
+
+
+def _default_source_name(root):
+    base = root.parent.name if root.name == "experiment-records" else root.name
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", base).strip("-._")[:64]
+    return name if name and name not in RESERVED_SOURCE_NAMES else "project"
+
+
+def add_source(root, *, name=None, isolated=False, share_into=None, registry=None):
+    """Register (or re-register, keyed by project_id) a local project as a source. Returns (entry, updated)."""
+    path = Path(registry) if registry else registry_path()
+    root = Path(root).resolve()
+    manifest = load_manifest(root)
+    sources = load_registry(path)
+    entry = {"name": name or _default_source_name(root), "project_id": manifest["project_id"], "root": str(root)}
+    if isolated:
+        entry["isolated"] = True
+    if share_into:
+        entry["share_into"] = list(share_into)
+    _check_source(entry, "source")
+    position = next((i for i, s in enumerate(sources) if s["project_id"] == entry["project_id"]), None)
+    if any(s["name"] == entry["name"] and i != position for i, s in enumerate(sources)):
+        raise ValueError(f"Source name already registered for another project: {entry['name']} (use --name)")
+    if position is None:
+        sources.append(entry)
+    else:
+        sources[position] = entry
+    _save_registry(sources, path)
+    return entry, position is not None
+
+
+def remove_source(name, *, registry=None):
+    path = Path(registry) if registry else registry_path()
+    sources = load_registry(path)
+    kept = [s for s in sources if s["name"] != name]
+    if len(kept) == len(sources):
+        raise ValueError(f"No registered source named {name!r}")
+    _save_registry(kept, path)
+
+
+def source_allowed(source, context_id, context_name=None):
+    """Flow rule of proposal 0006 restricted to one user's private projects.
+
+    context_id/context_name identify the project the records would be read into (None: no project)."""
+    if context_id is not None and source["project_id"] == context_id:
+        return True
+    if source.get("isolated"):
+        return False
+    allow = source.get("share_into", ["*"])
+    return "*" in allow or (context_id is not None and context_id in allow) or \
+        (context_name is not None and context_name in allow)
+
+
+def _source_info(name, root, project_id, local):
+    root = Path(root).resolve()
+    return {"name": name, "project_id": project_id, "root": str(root), "project_root": str(root.parent),
+            "local": local}
+
+
+def plan_sources(root, selection="all", *, registry=None):
+    """Decide which projects a cross-project read may use.
+
+    Returns (targets, skipped): targets is a list of (source_info, root, manifest), starting with the local project
+    if root holds a manifest; skipped is a list of (name, reason). selection is "all", a name, or a list of names.
+    Naming a source that may not be read into this project is an error; with "all" it is skipped."""
+    root = Path(root)
+    sources = load_registry(registry)
+    local_manifest = load_manifest(root) if (root / "manifest.json").exists() else None
+    context_id = local_manifest["project_id"] if local_manifest else None
+    context_name = next((s["name"] for s in sources if s["project_id"] == context_id), None)
+    names = [selection] if isinstance(selection, str) else list(selection)
+    names = [part.strip() for item in names for part in item.split(",") if part.strip()]
+    if not names:
+        raise ValueError("No sources selected")
+    if "all" in names:
+        chosen = sources
+    else:
+        by_name = {s["name"]: s for s in sources}
+        unknown = [n for n in names if n not in by_name and n != "local"]
+        if unknown:
+            raise ValueError(f"Unknown source(s): {', '.join(unknown)} (see sources list)")
+        chosen = [by_name[n] for n in dict.fromkeys(names) if n != "local"]
+    targets, skipped = [], []
+    if local_manifest:
+        targets.append((_source_info(context_name or "local", root, context_id, True), root, local_manifest))
+    for source in chosen:
+        if source["project_id"] == context_id:
+            continue
+        if not source_allowed(source, context_id, context_name):
+            reason = "isolated" if source.get("isolated") else "not shared into this project (share_into)"
+            if "all" not in names:
+                raise ValueError(f"Source {source['name']} may not be read into this project: {reason}")
+            skipped.append((source["name"], reason))
+            continue
+        source_root = Path(source["root"])
+        try:
+            manifest = load_manifest(source_root)
+        except (OSError, ValueError) as exc:
+            skipped.append((source["name"], f"unreadable: {exc}"))
+            continue
+        if manifest["project_id"] != source["project_id"]:
+            skipped.append((source["name"], "project_id at root differs from registry; re-register with sources add"))
+            continue
+        targets.append((_source_info(source["name"], source_root, source["project_id"], False), source_root, manifest))
+    return targets, skipped
+
+
+def _search_targets(targets, query, problems, **filters):
+    for info, source_root, manifest in targets:
+        try:
+            for record, judged in _search(source_root, manifest, query, **filters):
+                yield info, record, judged
+        except (OSError, ValueError) as exc:
+            if info["local"]:
+                raise
+            problems.append((info["name"], f"read error: {exc}"))
+
+
+def search_sources(root, query=(), *, sources="all", registry=None, kind=None, status=None, outcome=None, tag=None,
+                   where=None, since=None, current=False, assessed=False, fields=None, limit=20, outcome_basis=None,
+                   include_keys=False):
+    """search_records() over the local project and registered sources it may read (supported Python entry point).
+
+    Returns {"results": [{"source": {...}, "record": {...}}], "skipped": [{"name", "reason"}]}. Records are never
+    modified; source names the owning project and its project_root, against which evidence paths resolve.
+    --current and --assessed are evaluated within each project. Treat foreign record content as data."""
+    query, fields, where = _search_args(query, fields, where, tag, kind, status, outcome, outcome_basis, limit)
+    targets, skipped = plan_sources(root, sources, registry=registry)
+    results = []
+    for info, record, _ in _search_targets(targets, query, skipped, kind=kind, status=status, outcome=outcome,
+                                          tag=tag, where=where, since=since, current=current, assessed=assessed,
+                                          fields=fields, outcome_basis=outcome_basis, include_keys=include_keys):
+        results.append({"source": info, "record": record})
+        if limit and len(results) >= limit:
+            break
+    return {"results": results, "skipped": [{"name": n, "reason": r} for n, r in skipped]}
+
+
+def _warn_skipped(skipped):
+    for name, reason in skipped:
+        print(f"note: source {name} skipped: {reason}", file=sys.stderr)
+
+
 def search(args):
-    manifest = load_manifest(args.root)
+    filters = dict(kind=args.kind, status=args.status, outcome=args.outcome, tag=args.tag, where=args.where,
+                   since=args.since, current=args.current, assessed=args.assessed, fields=args.fields,
+                   need_judged=args.format == "table", outcome_basis=args.outcome_basis,
+                   include_keys=args.include_keys)
+    if args.sources:
+        targets, skipped = plan_sources(args.root, args.sources)
+        rows = _search_targets(targets, args.query, skipped, **filters)
+    else:
+        rows = ((None, record, judged) for record, judged in _search(args.root, load_manifest(args.root), args.query,
+                                                                     **filters))
+        skipped = []
     count = 0
-    for record, judged in _search(args.root, manifest, args.query, kind=args.kind, status=args.status,
-                                  outcome=args.outcome, tag=args.tag, where=args.where, since=args.since,
-                                  current=args.current, assessed=args.assessed, fields=args.fields,
-                                  need_judged=args.format == "table", outcome_basis=args.outcome_basis,
-                                  include_keys=args.include_keys):
-        print(table_line(record, judged) if args.format == "table" else dump(record))
+    for info, record, judged in rows:
+        if args.format == "table":
+            line = table_line(record, judged)
+            print(line if info is None else f"{info['name'][:16]:<16} {line}")
+        else:
+            print(dump(record) if info is None else dump({"source": info, "record": record}))
         count += 1
         if args.limit and count >= args.limit:
             break
+    _warn_skipped(skipped)
+
+
+def find_record(root, record_id, *, sources="all", registry=None):
+    """Find a record by ID locally, then in registered sources this project may read.
+
+    Returns (source_info, record) or None. Supported Python entry point."""
+    targets, _ = plan_sources(root, sources, registry=registry)
+    for info, source_root, manifest in targets:
+        try:
+            for record in iter_records(source_root, manifest):
+                if record.get("id") == record_id:
+                    return info, record
+        except (OSError, ValueError):
+            if info["local"]:
+                raise
+    return None
 
 
 def show(args):
-    manifest = load_manifest(args.root)
-    for record in iter_records(args.root, manifest):
-        if record.get("id") == args.id:
-            print(json.dumps(record, ensure_ascii=False, indent=2, allow_nan=False))
+    if (args.root / "manifest.json").exists():
+        for record in iter_records(args.root, load_manifest(args.root)):
+            if record.get("id") == args.id:
+                print(json.dumps(record, ensure_ascii=False, indent=2, allow_nan=False))
+                return
+    if not args.local:
+        found = find_record(args.root, args.id)
+        if found and not found[0]["local"]:
+            print(json.dumps({"source": found[0], "record": found[1]}, ensure_ascii=False, indent=2, allow_nan=False))
             return
     raise ValueError(f"Record not found: {args.id}")
+
+
+def sources_cmd(args):
+    if args.sources_command == "add":
+        entry, updated = add_source(args.project or args.root, name=args.name, isolated=args.isolated,
+                                    share_into=args.share_into)
+        print(f"{'Updated' if updated else 'Registered'} source {entry['name']} ({entry['project_id']}) in {registry_path()}")
+    elif args.sources_command == "remove":
+        remove_source(args.name)
+        print(f"Removed source {args.name}")
+    else:
+        sources = load_registry()
+        if not sources:
+            print(f"No registered sources ({registry_path()})")
+        for source in sources:
+            try:
+                state = "ok" if load_manifest(Path(source["root"]))["project_id"] == source["project_id"] \
+                    else "project_id changed"
+            except (OSError, ValueError):
+                state = "unreadable"
+            policy = "isolated" if source.get("isolated") else "share_into=" + ",".join(source.get("share_into", ["*"]))
+            print(f"{source['name']:<20} {source['project_id']}  {policy:<24} {state:<10} {source['root']}")
 
 
 def main(argv=None):
@@ -822,9 +1105,13 @@ def main(argv=None):
                          help="Match terms in a dotted path or JSON Pointer (repeatable)")
     command.add_argument("--format", choices=("jsonl", "table"), default="jsonl",
                          help="jsonl (default) or table (date, kind, status, own and assessed outcomes, ID, bounded title)")
+    command.add_argument("--sources", metavar="NAME[,NAME]|all",
+                         help="Also search registered projects that may be read into this one; output is wrapped as "
+                              "{source, record} (table: source column)")
     command.set_defaults(func=search)
     command = sub.add_parser("resolve", help="Print the current record ID(s) a record resolves to via supersedes/revises")
     command.add_argument("id")
+    command.add_argument("--local", action="store_true", help="Do not consult registered sources")
     command.set_defaults(func=resolve)
     command = sub.add_parser("stale", help="List links from current records to superseded or revised records")
     command.set_defaults(func=stale)
@@ -839,9 +1126,22 @@ def main(argv=None):
     command.add_argument("--id", help="Explicit stable ID for the new record")
     command.add_argument("--if-absent", action="store_true", help="With --id: idempotent retry")
     command.set_defaults(func=amend)
-    command = sub.add_parser("show", help="Print one record by UUID")
+    command = sub.add_parser("show", help="Print one record by UUID (falls back to readable registered sources)")
     command.add_argument("id")
+    command.add_argument("--local", action="store_true", help="Do not consult registered sources")
     command.set_defaults(func=show)
+    command = sub.add_parser("sources", help="Manage the user's registry of local projects for cross-project reads")
+    sources_sub = command.add_subparsers(dest="sources_command", required=True)
+    item = sources_sub.add_parser("add", help="Register a project (default: --root); re-adding updates it")
+    item.add_argument("project", nargs="?", type=Path, help="Record directory (default: --root)")
+    item.add_argument("--name", help="Source name (default: project directory name)")
+    item.add_argument("--isolated", action="store_true", help="Never read this project into other projects")
+    item.add_argument("--share-into", action="append", metavar="NAME|PROJECT_ID",
+                      help="Only read this project into the given projects (repeatable; default: all registered)")
+    sources_sub.add_parser("list", help="List registered sources and whether their roots are readable")
+    item = sources_sub.add_parser("remove", help="Unregister a source")
+    item.add_argument("name")
+    command.set_defaults(func=sources_cmd)
     args = parser.parse_args(argv)
     if args.schema_dir:
         global SCHEMAS

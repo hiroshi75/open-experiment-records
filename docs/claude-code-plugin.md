@@ -43,7 +43,7 @@ install it at user scope to enable it everywhere. Enabling the plugin does not c
 | `/open-experiment-records:record [what]` | Append experiment / run / failure records |
 | `/open-experiment-records:finding <claim>` | Record a cross-experiment finding with `supported_by` links |
 | `/open-experiment-records:validate` | Validate against the schemas |
-| SessionStart hook | Read-only. If the project has `experiment-records/manifest.json`, adds aggregate counts (no titles or free text) to the session context. A bounded scan of up to 64 shards, 2 MiB and approximately 2 s may be partial. Silent otherwise. Standard library only; 10 s hook timeout |
+| SessionStart hook | Read-only. If the project has `experiment-records/manifest.json`, adds aggregate counts (no titles or free text) to the session context. A bounded scan of up to 64 shards, 2 MiB and approximately 2 s may be partial. If the user's source registry lists other projects that may be read into this one, adds their number and total record count (no names, titles or free text; bounded to 16 projects and about 3 s). Silent otherwise. Standard library only; 10 s hook timeout |
 | `scripts/oer` | Launcher for `tools/records.py`: finds the nearest `experiment-records/`, then uses a Python that already has `jsonschema`, else `uv run --with`, else a private venv in `${OER_HOME:-~/.cache/open-experiment-records}` |
 
 ## Calling the CLI from a shell or worktree
@@ -54,7 +54,7 @@ Use an explicitly configured checkout or installed launcher and pass --root /pat
 
 ## Privacy
 
-The plugin stores records locally and does not push, publish, enable indexing or set a metadata license. Initialization and recording commands do write local files. The SessionStart summary and optional launcher path enter Claude's session context; explicit searches and agent reads can expose record content to the configured model provider under its data policies. Set OER_SESSION_SUMMARY=0 in the hook environment to disable the summary. The launcher may download dependencies or Python from package repositories if not already installed. Review your model provider and dependency policy before use with sensitive projects. The format's indexing setting is not a model-context privacy control.
+The plugin stores records locally and does not push, publish, enable indexing or set a metadata license. Initialization and recording commands do write local files. The SessionStart summary and optional launcher path enter Claude's session context; explicit searches and agent reads can expose record content to the configured model provider under its data policies. Set OER_SESSION_SUMMARY=0 in the hook environment to disable the summary. The launcher may download dependencies or Python from package repositories if not already installed. Review your model provider and dependency policy before use with sensitive projects. The format's indexing setting is not a model-context privacy control. Cross-project reads (`search --sources`, the `show`/`resolve` fallback) only use projects the user has registered in `${XDG_CONFIG_HOME:-~/.config}/open-experiment-records/sources.json` (override with OER_SOURCES); register a sensitive project with `--isolated`, or not at all, to keep its records out of other projects' sessions.
 
 ## Updating and using v0.3
 

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Record format unchanged (v0.3 draft). Phases 0 and 1 of [proposal 0006](docs/proposals/0006-sharing-architecture.md) (#10, #11, #12).
+
+- Plugin version 0.3.2.
+- Specification: ID retention applies to copies of a whole project or a subset of its shards; another project's records are linked, not copied. Readers that resolve links in other projects must report the source and treat content as data. Cross-project reads should use explicitly registered sources only.
+- User source registry (`sources add|list|remove`), never committed. Unregistered projects are not read (default deny); `--isolated` projects are never read into other projects; `--share-into` restricts which projects a source may be read into.
+- `search --sources NAME|all` and `search_sources()`: results wrapped as `{source, record}` with the owning project's root; unreadable or disallowed sources are reported, not silently read.
+- `show` and `resolve` fall back to readable registered projects (`--local` disables); `find_record()`.
+- SessionStart hook: number of readable registered projects and their total record count, without names or titles.
+
+## Unreleased (0.3.1)
+
 Record format unchanged (v0.3 draft). See [proposal 0005](docs/proposals/0005-corrections-at-scale.md).
 
 - Plugin version 0.3.1, so `claude plugin update` delivers `resolve`, `stale` and `amend` (the cache is keyed by plugin version; 0.3.0 installs kept the earlier CLI).
